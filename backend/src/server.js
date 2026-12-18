@@ -2,12 +2,14 @@ import app from './app.js';
 import { env } from './config/env.js';
 import { connectToMongo, closeMongoConnection } from './config/db.js';
 import { initQdrant } from './config/qdrant.js';
+import { startSweeper } from './services/sweeper.js';
 
 const port = Number(env.PORT) || 8000;
 
 async function startServer() {
   await connectToMongo();
   await initQdrant();
+  startSweeper();
 
   const server = app.listen(port, () => {
     console.log(`Express Service Desk API listening on port ${port} (${env.NODE_ENV})`);

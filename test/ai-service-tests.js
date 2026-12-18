@@ -1,5 +1,31 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { redactSecrets } from '../backend/src/utils/redact.js';
+import { normalizeDepartment, calculateSlaDueAt, isSlaBreached } from '../backend/src/utils/sla.js';
+
+describe('Pure Utility Unit Tests', () => {
+  it('redactSecrets strips AWS keys, Bearer tokens, and password= patterns', () => {
+    const raw = 'AWS_KEY=AKIAIOSFODNN7EXAMPLE Bearer eyJhbGciOiJIUzI1NiJ9.abc.def password=supersecret';
+    const clean = redactSecrets(raw);
+    assert.ok(!clean.includes('AKIAIOSFODNN7EXAMPLE'));
+    assert.ok(!clean.includes('supersecret'));
+    assert.ok(clean.includes('[REDACTED_AWS_KEY]'));
+    assert.ok(clean.includes('password=[REDACTED]'));
+  });
+
+  it('normalizeDepartment maps business apps to business_apps slug', () => {
+    assert.equal(normalizeDepartment('Business Apps'), 'business_apps');
+    assert.equal(normalizeDepartment('business-apps'), 'business_apps');
+    assert.equal(normalizeDepartment('unknown_dept'), 'endpoint');
+  });
+
+  it('calculateSlaDueAt and isSlaBreached compute SLA targets accurately', () => {
+    const past = new Date(Date.now() - 10 * 60 * 60 * 1000).toISOString();
+    const due = calculateSlaDueAt('P1', past);
+    assert.equal(isSlaBreached(due, 'open'), true);
+    assert.equal(isSlaBreached(due, 'resolved'), false);
+  });
+});
 
 describe('AI Service Functionality (Mocked)', () => {
   it('getEmbedding returns a 768-dimensional float vector', async () => {

@@ -1,109 +1,130 @@
-# Frigga Cloud Labs AI-Powered Service Desk
+# Frigga Cloud Labs — AI-Powered Service Desk
 
-Welcome to the **Frigga Cloud Labs AI-Powered Service Desk**, a modern, intelligent IT support platform designed to streamline issue resolution. This application leverages advanced AI agents, vector-based knowledge retrieval, and a seamless full-stack architecture to provide automated IT assistance, ticket routing, and a dedicated worker dashboard for specific IT departments.
+## 1. Project Name & Description
+**Frigga Cloud Labs — AI-Powered Service Desk** is a full-stack MERN (**MongoDB, Express.js, React.js/Next.js, Node.js**) engineering and IT service desk platform. It connects fragmented engineering workflows—cloud infrastructure, CI/CD, observability, incident response, identity/access, and business applications—into a unified, AI-automated triage and resolution layer.
 
----
-
-## refer this video walkthrough - not the best but ok
-https://drive.google.com/file/d/1cmtaFaauGZExlv173gNicFWme4rhS79U/view?usp=sharing
+> **React.js Note:** The frontend is built with **Next.js (App Router)**, which is a React.js framework providing client/server components, file-based routing, and SSR on top of React.
 
 ---
 
-## 🏗️ Architecture
+## 2. Features & Functionality
+- **Zero-Touch AI Triage**: Automatically classifies incoming tickets into `network`, `identity`, `endpoint`, or `business_apps` with `classification_confidence` and a `needs_triage` flag for low-confidence items.
+- **Severity & SLA Engine**: Extracts P1–P4 severity with a one-line reason, computes `sla_due_at`, flags SLA breaches via a background sweeper, and sends Slack alerts (when `SLACK_WEBHOOK_URL` is configured).
+- **Self-Service RAG Chat**: Streams answers grounded in Qdrant `kb_embeddings` (`gemini-embedding-2`, `score_threshold: 0.7`) with source citations, thumbs up/down feedback, and automatic ticket escalation when no KB match exists.
+- **Duplicate Detection & Merging**: Embeds tickets into Qdrant `ticket_embeddings` (`0.88` threshold) and lets engineers merge duplicates into a parent incident (`affected_users_count`).
+- **Full Ticket Lifecycle**: Atomic ticket acceptance (preventing duplicate Jira creation), comments, resolution notes, reopen, audit `history[]`, and one-click "Add to Knowledge Base".
+- **Bidirectional Jira & Alert Webhooks**: Creates Jira tasks on accept, syncs Jira status via `POST /webhooks/jira`, and ingests Datadog/Grafana/CloudWatch alerts via `POST /webhooks/alerts`.
+- **Admin Analytics API & OWASP Security**: MongoDB aggregation analytics (`GET /admin/analytics` API endpoint), Helmet, origin-restricted CORS, rate limiting, NoSQL injection sanitization, secret redaction, and Clerk JWT verification.
 
-Below is the high-level architecture diagram of the Frigga Cloud Labs Service Desk:
+---
 
-```mermaid
-graph TD
-    %% Define Styles
-    classDef frontend fill:#3178c6,stroke:#fff,stroke-width:2px,color:#fff
-    classDef backend fill:#009688,stroke:#fff,stroke-width:2px,color:#fff
-    classDef database fill:#f4a261,stroke:#fff,stroke-width:2px,color:#fff
-    classDef ai fill:#9c27b0,stroke:#fff,stroke-width:2px,color:#fff
-    classDef external fill:#e9c46a,stroke:#333,stroke-width:2px,color:#333
+## 3. Technologies Used
+- **Frontend**: Next.js (React.js), TypeScript, Tailwind CSS, Clerk (`@clerk/nextjs`)
+- **Backend**: Node.js (ESM), Express.js 5, Mongoose, Zod
+- **Databases & Caching**: MongoDB, Qdrant (Vector DB), Upstash Redis
+- **AI & Embeddings**: Google Gemini (`gemini-3.5-flash-lite` via `GEMINI_MODEL` env var for LLM, `gemini-embedding-2` for 768-dim vectors)
+- **Integrations & DevOps**: Jira REST API & Webhooks, Slack Incoming Webhooks, Docker Compose, GitHub Actions, `node:test`
 
-    %% Components
-    User((User / Worker))
-    
-    subgraph "Frontend (Next.js)"
-        UI[User Interface & Dashboard]:::frontend
-        Auth[Clerk Authentication]:::external
-        ChatWidget[AI Chat Widget]:::frontend
-    end
-    
-    subgraph "Backend (FastAPI)"
-        API[FastAPI Router]:::backend
-        AuthMiddle[JWT Verification]:::backend
-        AgentGraph[LangGraph AI Workflow]:::ai
-    end
-    
-    subgraph "Data Storage"
-        MongoDB[(MongoDB\nTickets & Users)]:::database
-        Qdrant[(Qdrant\nVector Knowledge Base)]:::database
-    end
-    
-    subgraph "AI Services"
-        Gemini[Google Gemini LLM]:::ai
-        Embeddings[Google GenAI Embeddings]:::ai
-    end
+---
 
-    %% Connections
-    User -->|Logs in| Auth
-    User -->|Interacts| UI
-    User -->|Chats with bot| ChatWidget
-    
-    UI -->|API Requests| API
-    ChatWidget -->|WebSocket / HTTP| API
-    
-    API --> AuthMiddle
-    AuthMiddle -->|Validates Token| Auth
-    
-    API -->|Reads/Writes| MongoDB
-    API -->|Routes Queries| AgentGraph
-    
-    AgentGraph -->|Vector Search| Qdrant
-    AgentGraph -->|Generates Responses| Gemini
-    Qdrant -.->|Powered by| Embeddings
+## 4. Application Architecture (HLD & LLD)
+
+### High-Level Design (HLD)
+```text
+Next.js (React) ──► Express.js API (Helmet, CORS, Rate Limit, Clerk JWT)
+                         ├──► MongoDB (Tickets, Comments, History, ChatFeedback)
+                         ├──► Upstash Redis (Ticket Cache & 30m Chat History)
+                         ├──► Google Gemini (gemini-3.5-flash-lite + gemini-embedding-2)
+                         ├──► Qdrant (kb_embeddings @ 0.7, ticket_embeddings @ 0.88)
+                         ├──► Jira REST API & Webhook (/webhooks/jira)
+                         └──► Inbound Monitoring Alerts (/webhooks/alerts)
+```
+
+### Design Decisions
+- **0.7 & 0.88 Thresholds**: Chat RAG uses `0.7` in `kb_embeddings` to skip the LLM and escalate directly when no relevant KB article exists; duplicate detection uses a stricter `0.88` in `ticket_embeddings` to avoid false merges.
+- **Atomic Accept**: `findOneAndUpdate({ _id, status: 'open' }, ...)` guarantees only one engineer can claim a ticket and create a Jira issue.
+- See [ARCHITECTURE.md](file:///c:/frigga%20cloud%20labs/ARCHITECTURE.md) for full HLD/LLD reasoning.
+
+---
+
+## 5. End-to-End User Workflows
+1. **End User (Requester)**: Signs in via Clerk → asks `ChatWidget` (`POST /chat`) → receives cited KB answer or auto-escalated ticket → tracks status, SLA, and comments (`GET /tickets`, `POST /tickets/:id/comments`).
+2. **Department Engineer**: Views department queue (`GET /tickets/department/:dept`) → atomically accepts ticket (`POST /tickets/:id/accept`, creating a Jira Task) → merges duplicates or resolves (`POST /tickets/:id/resolve`, optionally embedding into `kb_embeddings`).
+3. **Admin & Automated Webhooks**: Queries `GET /admin/analytics` for SLA breach and AI deflection metrics; monitoring tools trigger `POST /webhooks/alerts`; Jira status updates trigger `POST /webhooks/jira` (verified with `crypto.timingSafeEqual`).
+
+---
+
+## 6. Setup & Installation
+
+### External Services
+- **Required**: MongoDB, Google Gemini API key (`GEMINI_API_KEY`), Clerk (`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`).
+- **Optional (graceful degradation)**: Qdrant, Upstash Redis, Jira, Slack (`SLACK_WEBHOOK_URL`).
+
+### Environment Files
+1. **Backend**: Copy `.env.example` to `backend/.env` and fill in your keys.
+2. **Frontend**: Create `client/.env.local` with:
+   ```env
+   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
+   CLERK_SECRET_KEY=sk_test_...
+   NEXT_PUBLIC_BACKEND_URL=http://localhost:8000
+   ```
+3. **Install & Seed**:
+   ```bash
+   cd backend && npm install && npm run seed
+   cd ../client && npm install
+   ```
+   > **Note on Demo Logins & Seeding**: `npm run seed` populates MongoDB (`tickets` from `backend/csvs/tickets.csv` and demo `users`), but it **does not** create Clerk accounts or seed Qdrant `kb_embeddings`. Create matching demo users in your Clerk Dashboard (e.g., `admin@friggacloudlabs.com`, `network1@friggacloudlabs.com`) to sign in via the UI.
+
+---
+
+## 7. Running the Application & Tests
+- **Local Development**:
+  ```bash
+  # Terminal 1 (Backend on port 8000)
+  cd backend && npm run dev
+
+  # Terminal 2 (Frontend on port 3000)
+  cd client && npm run dev
+  ```
+- **Docker Compose**:
+  ```bash
+  docker-compose up --build
+  ```
+- **Run Tests** (external services are mocked, so tests run without API keys):
+  ```bash
+  cd backend && npm test
+  ```
+
+---
+
+## 8. Demonstration
+```bash
+# Health check (reports MongoDB, Redis, Qdrant, Gemini status)
+curl http://localhost:8000/health
+
+# Inbound monitoring alert webhook
+curl -X POST http://localhost:8000/webhooks/alerts \
+  -H "Content-Type: application/json" \
+  -H "x-alerts-webhook-secret: your_alerts_webhook_secret" \
+  -d '{"source":"datadog","title":"EKS Pod OOMKilled","description":"payment-service pod restarting","severity":"P1"}'
 ```
 
 ---
 
-## 💻 Tech Stack & Usage
+## 9. AI Development Experience (Code0)
+Used **Code0** as an AI pair-programming assistant alongside **Google Gemini** for runtime AI features. Key tasks and corrections where AI output was fixed and verified:
+1. **Express 5 `express-mongo-sanitize` Fix**: Rejected the initial `app.use(mongoSanitize())` setup after it threw `Cannot set property query of #<IncomingMessage> which has only a getter` in Express 5; replaced it with in-place sanitization of `req.body`, `req.params`, and `req.query`.
+2. **Structured RAG Escalation**: Replaced brittle `"I do not know"` string matching with Zod-validated JSON (`{ answer, confidence, usedSources, shouldEscalate }`) and a Qdrant `0.7` score threshold short-circuit.
+3. **Atomic Accept & Sweeper**: Replaced non-atomic `findById` + `update` and fake fallback emails with atomic `findOneAndUpdate` and a background sweeper.
 
-### Frontend
-* **Next.js 16 (App Router)**: Powers the entire frontend application, providing server-side rendering, secure server actions, and dynamic routing for both user and worker dashboards.
-* **Clerk**: Handles all user authentication, session management, and role-based access control (RBAC), ensuring that only authorized IT staff can access department-specific queues.
-* **Tailwind CSS & Framer Motion**: Provides a highly responsive, modern, dark-themed user interface with fluid animations and glassmorphism design aesthetics.
-
-### Backend
-* **FastAPI**: Serves as the core, asynchronous Python backend framework, providing high-performance RESTful APIs to handle ticket creation, chat streams, and data retrieval.
-* **MongoDB (Motor)**: Acts as the primary NoSQL database, storing ticket metadata, status updates, user associations, and department assignments in a flexible, scalable format.
-* **Qdrant**: A high-performance vector database used to store and retrieve IT troubleshooting FAQs and knowledge base articles via semantic similarity search.
-
-### AI & Agents
-* **Google Gemini (gemini-1.5-flash)**: The primary Large Language Model that powers the IT Support Chatbot, enabling intelligent conversation, issue analysis, and automated responses.
-* **Google Generative AI Embeddings**: Converts text from the IT knowledge base into high-dimensional vectors, allowing the Qdrant database to perform accurate semantic searches for relevant solutions.
-* **LangChain & LangGraph**: Orchestrates the multi-agent workflow, managing the state between the conversational agent, the vector retriever, and the ticket-routing logic seamlessly.
+See [AI_USAGE.md](file:///c:/frigga%20cloud%20labs/AI_USAGE.md) for the full log and verification steps.
 
 ---
 
-## 🔄 Workflow & Logic
-
-### 👥 User Roles & Dashboards
-The platform distinguishes between two primary types of users using Clerk's Role-Based Access Control (RBAC):
-1. **Standard Users**: Have access to the main IT Support Chatbot and their personal "Your Tickets" dashboard. They can chat to resolve issues, view the status of their raised tickets, and track progress.
-2. **Department Workers**: IT staff assigned to specific departments (e.g., Network, Identity, Endpoint). They have access to a dedicated Department Dashboard where they only see tickets routed to their specific domain.
-
-### 🤖 Chatbot & Resolution Logic
-The AI chatbot follows a multi-tiered approach to resolve user queries efficiently before escalating to human workers:
-1. **Local FAQs (Tier 1)**: The agent first checks a hardcoded list of common, high-priority issues (e.g., "Forgot Password", "VPN connection issues"). If a match is found, it provides an immediate, predefined solution.
-2. **Vector DB Similarity (Tier 2)**: If the query is not in the quick FAQs, the agent converts the user's message into vector embeddings and queries the **Qdrant Vector Database**. It uses a similarity score threshold to find relevant IT knowledge base articles. If a high-confidence match is found, the solution is streamed back to the user.
-3. **Ticket Escalation (Tier 3)**: If neither the FAQs nor the Vector DB yields a confident solution, the chatbot gracefully admits it doesn't have the answer and provides a **"Raise Ticket"** suggestion button.
-4. **Intelligent Routing**: When the user clicks the "Raise Ticket" button, the AI analyzes the context of the conversation, categorizes the issue (e.g., Network, Identity, Business Apps), and automatically routes the new ticket to the correct department's queue.
-
-### 🎫 Jira Integration & Ticket Acceptance
-When an issue is escalated to a department queue, the IT workers take over:
-1. **Review**: A worker views the ticket details (which include the AI's preliminary analysis and priority score) on their department dashboard.
-2. **Acceptance**: The worker clicks the **"Accept"** button on the ticket.
-3. **Jira Synchronization**: The backend intercepts this action and automatically triggers the Jira Integration API. A corresponding issue is created in the corporate Jira workspace, enabling the IT team to track their work in their native project management tool.
-4. **Status Update**: The ticket status in MongoDB is updated from `pending_analysis` to `open`, and the user's personal dashboard reflects this progress in real-time.
+## 10. Known Limitations
+- **Jira Sync**: Eventually consistent via webhooks; a failed Jira API call during `/accept` leaves the ticket in `in_progress` with `jira_sync: "failed"`.
+- **Chat History TTL**: Stored in Upstash Redis and expires after 30 minutes.
+- **Department Scope**: Auto-classification is limited to four departments (`network`, `identity`, `endpoint`, `business_apps`).
+- **AI Review**: AI-generated severity, classification, and KB answers can be wrong and should be reviewed by engineers.
+- **Sweeper Scaling**: Runs in-process inside the API server and would require a distributed lock for multi-instance deployments.
+- **Frontend Tests**: Automated tests cover backend routes, utilities, and logical flows (`cd backend && npm test`); there are no automated browser/UI tests for the Next.js frontend.

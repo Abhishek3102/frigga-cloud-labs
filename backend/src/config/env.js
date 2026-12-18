@@ -19,7 +19,7 @@ const envSchema = z.object({
 
   // Gemini
   GEMINI_API_KEY: z.string().min(1, 'GEMINI_API_KEY is required'),
-  GEMINI_MODEL: z.string().default('gemini-flash-lite-latest'),
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
 
   // Qdrant
   QDRANT_URL: z.string().optional().default(''),
@@ -39,12 +39,19 @@ const envSchema = z.object({
   JIRA_DOMAIN: z.string().optional().default(''),
   JIRA_PROJECT_KEY: z.string().optional().default(''),
   JIRA_WEBHOOK_SECRET: z.string().optional().default(''),
+  ALERTS_WEBHOOK_SECRET: z.string().optional().default(''),
+  SLACK_WEBHOOK_URL: z.string().optional().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);
 
 if (!parsed.success) {
   console.error('Invalid environment variables:', parsed.error.flatten().fieldErrors);
+  process.exit(1);
+}
+
+if (parsed.data.NODE_ENV === 'production' && !parsed.data.JIRA_WEBHOOK_SECRET) {
+  console.error('FATAL: JIRA_WEBHOOK_SECRET must be set in production');
   process.exit(1);
 }
 
