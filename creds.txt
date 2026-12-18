@@ -1,0 +1,18 @@
+# Admin Credentials
+admin@friggacloudlabs.com - SecureFrigga2026!
+
+# Identity Department
+identity1@friggacloudlabs.com - SecureFrigga2026!
+identity2@friggacloudlabs.com - SecureFrigga2026!
+
+# Network Department
+network1@friggacloudlabs.com - SecureFrigga2026!
+network2@friggacloudlabs.com - SecureFrigga2026!
+
+# Endpoint Department
+endpoint1@friggacloudlabs.com - SecureFrigga2026!
+endpoint2@friggacloudlabs.com - SecureFrigga2026!
+
+# Business Apps Department
+business_apps1@friggacloudlabs.com - SecureFrigga2026!
+business_apps2@friggacloudlabs.com - SecureFrigga2026!

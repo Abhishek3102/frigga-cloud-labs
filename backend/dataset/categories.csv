@@ -1,0 +1,9 @@
+id,name,service
+1,Cloud Infrastructure & IaC,cloud-infra
+2,CI/CD & Deployments,cicd-pipelines
+3,Observability & Telemetry,observability
+4,Incident & On-Call,incident-response
+5,Cloud Cost & FinOps,cost-intelligence
+6,Security & IAM Access,security-access
+7,Multi-Repo & Dependencies,repo-context
+8,Embedded DevOps Operations,embedded-devops
