@@ -4,7 +4,9 @@
 .env.*.local
 client/.env.local
 backend/.env
-
+*.code0
+*.codeO
+.code0/
 # Node
 node_modules/
 dist/
