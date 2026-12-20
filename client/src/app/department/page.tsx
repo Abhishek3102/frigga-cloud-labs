@@ -1,7 +1,7 @@
 import { auth, currentUser } from "@clerk/nextjs/server";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Ticket as TicketIcon } from "lucide-react";
+import { ArrowRight, Building2, Ticket as TicketIcon } from "lucide-react";
 import Navbar from "@/components/Navbar";
 
 async function getDepartmentTickets(dept: string) {
@@ -36,6 +36,47 @@ export default async function DepartmentPage() {
   const user = await currentUser();
   const role = user?.publicMetadata?.role;
   const dept = user?.publicMetadata?.department as string | undefined;
+
+  if (role === 'admin') {
+    const { getToken } = await auth();
+    const token = await getToken();
+    let departments = [];
+    if (token) {
+      try {
+        const res = await fetch(`${process.env.API_URL || 'http://localhost:8000'}/admin/departments`, {
+          headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+        });
+        if (res.ok) departments = await res.json();
+      } catch (error) {
+        console.error('Could not load departments:', error);
+      }
+    }
+    return (
+      <main className="app-shell-bg text-white">
+        <Navbar />
+        <div className="mx-auto max-w-7xl px-4 pb-24 pt-28 sm:px-6 lg:px-8">
+          <div className="app-panel mb-8 rounded-3xl p-6 sm:p-9">
+            <div className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-cyan-200">Department directory</div>
+            <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">All departments</h1>
+            <p className="mt-2 text-slate-400">Choose a team to see its worker leaderboard, ranked by resolved tickets.</p>
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {departments.map((item: any) => (
+              <Link key={item.slug} href={`/department/${item.slug}`} className="app-panel app-panel-hover rounded-2xl p-6">
+                <div className="mb-5 flex items-center justify-between">
+                  <div className="rounded-xl bg-cyan-400/10 p-3 text-cyan-200"><Building2 size={22} /></div>
+                  <ArrowRight size={18} className="text-slate-500" />
+                </div>
+                <h2 className="text-xl font-semibold">{item.name}</h2>
+                <p className="mt-2 text-sm text-slate-400">{item.workers} workers · {item.current} current issues</p>
+                <div className="mt-5 border-t border-white/10 pt-4 text-sm text-emerald-200">{item.resolved} resolved tickets</div>
+              </Link>
+            ))}
+          </div>
+        </div>
+      </main>
+    );
+  }
   
   if (role !== 'worker' || !dept) {
     redirect('/dashboard');
@@ -44,19 +85,20 @@ export default async function DepartmentPage() {
   const tickets = await getDepartmentTickets(dept);
 
   return (
-    <main className="min-h-screen bg-[#0a0a0a] text-white">
+    <main className="app-shell-bg text-white">
       <Navbar />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-32 pb-24">
-        <div className="flex justify-between items-center mb-8">
+      <div className="mx-auto max-w-7xl px-4 pb-24 pt-28 sm:px-6 lg:px-8">
+        <div className="mb-8 flex flex-col gap-3 rounded-3xl border border-white/10 bg-gradient-to-br from-cyan-500/10 via-slate-900/70 to-indigo-500/5 p-6 sm:p-8">
           <div>
-            <h1 className="text-3xl font-bold capitalize">{dept} Department</h1>
-            <p className="text-gray-400 mt-1">Manage and resolve issues assigned to your team.</p>
+            <div className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-cyan-200">Team queue</div>
+            <h1 className="text-3xl font-bold capitalize tracking-tight sm:text-4xl">{dept} Department</h1>
+            <p className="mt-2 text-gray-400">Manage and resolve issues assigned to your team.</p>
           </div>
         </div>
         
         {tickets.length === 0 ? (
-          <div className="text-center py-20 bg-white/5 rounded-xl border border-white/10 border-dashed">
-            <TicketIcon className="mx-auto h-12 w-12 text-gray-400 mb-4" />
+          <div className="app-panel rounded-3xl border-dashed px-6 py-20 text-center">
+            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-cyan-400/10 text-cyan-200 ring-1 ring-cyan-300/20"><TicketIcon className="h-8 w-8" /></div>
             <h3 className="text-xl font-semibold mb-2">No tickets found</h3>
             <p className="text-gray-400 mb-6">Your department currently has no assigned tickets.</p>
           </div>
@@ -68,7 +110,7 @@ export default async function DepartmentPage() {
                 <Link 
                   href={`/dashboard/tickets/${ticketId}`} 
                   key={ticketId}
-                  className="block bg-white/5 border border-white/10 rounded-xl p-5 hover:bg-white/10 transition-all group relative"
+                className="app-panel app-panel-hover group relative block rounded-2xl p-5 sm:p-6"
                 >
                   <div className="absolute top-4 right-4 flex gap-2">
                   <span className={`px-3 py-1 rounded-full text-xs font-medium ${

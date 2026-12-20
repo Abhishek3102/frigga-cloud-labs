@@ -38,7 +38,7 @@ export default function AcceptButton({ ticketId }: { ticketId: string }) {
     <button 
       onClick={handleAccept}
       disabled={isLoading}
-      className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2 px-4 rounded-lg transition-colors disabled:opacity-50"
+      className="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-5 py-3 font-semibold text-white shadow-lg shadow-emerald-950/30 transition hover:brightness-110 disabled:opacity-50"
     >
       {isLoading ? "Accepting..." : "Accept Ticket"}
     </button>

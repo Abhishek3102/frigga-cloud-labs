@@ -73,7 +73,7 @@ Next.js (React) ──► Express.js API (Helmet, CORS, Rate Limit, Clerk JWT)
    cd backend && npm install && npm run seed
    cd ../client && npm install
    ```
-   > **Note on Demo Logins & Seeding**: `npm run seed` populates MongoDB (`tickets` from `backend/csvs/tickets.csv` and demo `users`), but it **does not** create Clerk accounts or seed Qdrant `kb_embeddings`. Create matching demo users in your Clerk Dashboard (e.g., `admin@friggacloudlabs.com`, `network1@friggacloudlabs.com`) to sign in via the UI.
+   > **Demo logins**: run `cd backend && npm run seed:clerk` to create or reset the Clerk demo accounts listed in `creds.txt`. These accounts use the Clerk instance configured by `backend/.env`. On first sign-in each account must complete the required profile setup. `npm run seed` also provisions these accounts before loading sample tickets.
 
 ---
 

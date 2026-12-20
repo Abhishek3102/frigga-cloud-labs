@@ -47,20 +47,21 @@ export default async function AdminDepartmentPage({ params }: { params: Promise<
   const unresolvedTickets = tickets.filter((t: any) => t.status !== 'resolved');
 
   return (
-    <main className="min-h-screen bg-[#0a0a0a] text-white">
+    <main className="app-shell-bg text-white">
       <Navbar />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-32 pb-24">
-        <div className="mb-8">
-          <Link href="/admin" className="text-gray-400 hover:text-white mb-4 inline-block">
+      <div className="mx-auto max-w-7xl px-4 pb-24 pt-28 sm:px-6 lg:px-8">
+        <div className="app-panel mb-8 rounded-3xl p-6 sm:p-8">
+          <Link href="/admin" className="mb-5 inline-flex items-center text-sm text-gray-400 transition hover:text-white">
             &larr; Back to Admin Overview
           </Link>
-          <h1 className="text-3xl font-bold capitalize">{dept.replace('-', ' ')} Department</h1>
-          <p className="text-gray-400 mt-1">Viewing all tickets for this department.</p>
+          <div className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-indigo-200">Department queue</div>
+          <h1 className="text-3xl font-bold capitalize tracking-tight sm:text-4xl">{dept.replace('-', ' ')} Department</h1>
+          <p className="mt-2 text-gray-400">Viewing all tickets for this department.</p>
         </div>
         
         {tickets.length === 0 ? (
-          <div className="text-center py-20 bg-white/5 rounded-xl border border-white/10 border-dashed">
-            <TicketIcon className="mx-auto h-12 w-12 text-gray-400 mb-4" />
+          <div className="app-panel rounded-3xl border-dashed px-6 py-20 text-center">
+            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-400/10 text-indigo-200 ring-1 ring-indigo-300/20"><TicketIcon className="h-8 w-8" /></div>
             <h3 className="text-xl font-semibold mb-2">No tickets found</h3>
             <p className="text-gray-400 mb-6">This department currently has no tickets.</p>
           </div>
@@ -76,7 +77,7 @@ export default async function AdminDepartmentPage({ params }: { params: Promise<
                     <Link 
                       href={`/dashboard/tickets/${ticket._id}`} 
                       key={ticket._id}
-                      className="block bg-white/5 border border-white/10 rounded-xl p-5 hover:bg-white/10 transition-all group"
+                      className="app-panel app-panel-hover group block rounded-2xl p-5"
                     >
                       <div className="flex justify-between items-start">
                         <div>
@@ -112,7 +113,7 @@ export default async function AdminDepartmentPage({ params }: { params: Promise<
                     <Link 
                       href={`/dashboard/tickets/${ticket._id}`} 
                       key={ticket._id}
-                      className="block bg-white/5 border border-white/10 rounded-xl p-5 hover:bg-white/10 transition-all group opacity-70"
+                      className="app-panel app-panel-hover group block rounded-2xl p-5 opacity-75"
                     >
                       <div className="flex justify-between items-start">
                         <div>

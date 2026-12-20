@@ -3,15 +3,24 @@ import mongoose from 'mongoose';
 import axios from 'axios';
 import { z } from 'zod';
 import { Ticket } from '../models/Ticket.js';
-import { verifyToken } from '../middleware/auth.js';
+import { verifyToken, requireAnyRole, requireRole } from '../middleware/auth.js';
 import { aiRateLimiter } from '../middleware/security.js';
 import { getRedis } from '../config/redis.js';
 import { env } from '../config/env.js';
 import { classifyDepartment, runTicketAnalysisPipeline, embedKbArticle } from '../services/aiService.js';
 import { redactSecrets } from '../utils/redact.js';
 import { normalizeDepartment } from '../utils/sla.js';
+import { UserProfile } from '../models/UserProfile.js';
 
 const router = Router();
+
+async function canViewTicket(userId, ticket) {
+  const profile = await UserProfile.findOne({ user_id: userId }).select('role department');
+  if (!profile) return false;
+  if (profile.role === 'admin') return true;
+  if (profile.role === 'worker') return profile.department === ticket.department;
+  return ticket.user_id === userId;
+}
 
 const createTicketSchema = z.object({
   title: z.string().trim().min(1, 'Title is required').max(200),
@@ -124,10 +133,40 @@ router.get('/', verifyToken, async (req, res, next) => {
   }
 });
 
+router.get('/worker/summary', verifyToken, requireRole('worker'), async (req, res, next) => {
+  try {
+    const profile = await UserProfile.findOne({ user_id: req.userId }).lean();
+    if (!profile || profile.role !== 'worker') return res.status(403).json({ error: 'Worker profile required' });
+    const [resolved, active] = await Promise.all([
+      Ticket.find({ assignee_id: req.userId, status: 'resolved' }).select('resolved_at created_at').lean(),
+      Ticket.find({ assignee_id: req.userId, status: { $in: ['open', 'in_progress', 'pending_analysis'] } })
+        .sort({ created_at: -1 }).limit(100),
+    ]);
+    const now = new Date();
+    const months = Array.from({ length: 6 }, (_, offset) => {
+      const date = new Date(now.getFullYear(), now.getMonth() - 5 + offset, 1);
+      return { key: `${date.getFullYear()}-${date.getMonth()}`, label: date.toLocaleString('en', { month: 'short' }), resolved: 0 };
+    });
+    for (const ticket of resolved) {
+      const date = new Date(ticket.resolved_at || '');
+      if (Number.isNaN(date.getTime())) continue;
+      const point = months.find((month) => month.key === `${date.getFullYear()}-${date.getMonth()}`);
+      if (point) point.resolved += 1;
+    }
+    return res.json({ resolved_total: resolved.length, active_total: active.length, monthly: months, active_tickets: active.map((ticket) => ticket.toJSON()) });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // GET /tickets/department/:dept
-router.get('/department/:dept', verifyToken, async (req, res, next) => {
+router.get('/department/:dept', verifyToken, requireAnyRole(['worker', 'admin']), async (req, res, next) => {
   try {
     const dept = normalizeDepartment(req.params.dept);
+    if (req.userRole === 'worker') {
+      const profile = await UserProfile.findOne({ user_id: req.userId }).select('department role');
+      if (!profile || profile.department !== dept) return res.status(403).json({ error: 'Department access denied' });
+    }
     const { status, severity, page, limit } = req.query;
     const query = { department: dept };
     if (status) query.status = String(status);
@@ -159,6 +198,7 @@ router.get('/:ticketId', verifyToken, async (req, res, next) => {
     if (!ticket) {
       return res.status(404).json({ error: 'Not found' });
     }
+    if (!await canViewTicket(req.userId, ticket)) return res.status(403).json({ error: 'Ticket access denied' });
 
     return res.json(ticket.toJSON());
   } catch (error) {
@@ -167,11 +207,17 @@ router.get('/:ticketId', verifyToken, async (req, res, next) => {
 });
 
 // POST /tickets/:ticketId/accept (Atomic + Idempotent)
-router.post('/:ticketId/accept', verifyToken, async (req, res, next) => {
+router.post('/:ticketId/accept', verifyToken, requireRole('worker'), async (req, res, next) => {
   try {
     const { ticketId } = req.params;
     if (!mongoose.Types.ObjectId.isValid(ticketId)) {
       return res.status(400).json({ error: 'Invalid ticket ID' });
+    }
+
+    const profile = await UserProfile.findOne({ user_id: req.userId }).select('department role');
+    const target = await Ticket.findById(ticketId).select('department');
+    if (!profile || profile.role !== 'worker' || !target || profile.department !== target.department) {
+      return res.status(403).json({ error: 'Ticket is outside your department' });
     }
 
     // Fetch engineer email from Clerk (no fake fallback)
@@ -284,6 +330,11 @@ router.post('/:ticketId/comments', verifyToken, async (req, res, next) => {
     }
     const body = redactSecrets(String(req.body?.body || '').trim());
     if (!body) return res.status(400).json({ error: 'Comment body is required' });
+    const ticket = await Ticket.findById(ticketId);
+    if (!ticket) return res.status(404).json({ error: 'Not found' });
+    if (!await canViewTicket(req.userId, ticket)) return res.status(403).json({ error: 'Ticket access denied' });
+    const profile = await UserProfile.findOne({ user_id: req.userId }).select('role');
+    const authorRole = profile.role === 'worker' ? 'engineer' : profile.role;
 
     const updated = await Ticket.findByIdAndUpdate(
       ticketId,
@@ -291,7 +342,7 @@ router.post('/:ticketId/comments', verifyToken, async (req, res, next) => {
         $push: {
           comments: {
             author_id: req.userId,
-            author_role: req.body?.author_role || 'user',
+            author_role: authorRole,
             body,
           },
           history: { actor_id: req.userId, action: 'commented', details: 'Added comment' },
@@ -307,7 +358,7 @@ router.post('/:ticketId/comments', verifyToken, async (req, res, next) => {
 });
 
 // POST /tickets/:ticketId/resolve
-router.post('/:ticketId/resolve', verifyToken, async (req, res, next) => {
+router.post('/:ticketId/resolve', verifyToken, requireRole('worker'), async (req, res, next) => {
   try {
     const { ticketId } = req.params;
     if (!mongoose.Types.ObjectId.isValid(ticketId)) {
@@ -316,8 +367,10 @@ router.post('/:ticketId/resolve', verifyToken, async (req, res, next) => {
     const resolutionNote = redactSecrets(String(req.body?.resolution_note || '').trim());
     const addToKb = Boolean(req.body?.addToKb);
 
-    const updated = await Ticket.findByIdAndUpdate(
-      ticketId,
+    const profile = await UserProfile.findOne({ user_id: req.userId }).select('department role');
+    if (!profile || profile.role !== 'worker') return res.status(403).json({ error: 'Worker access required' });
+    const updated = await Ticket.findOneAndUpdate(
+      { _id: ticketId, department: profile.department, assignee_id: req.userId, status: 'in_progress' },
       {
         $set: {
           status: 'resolved',

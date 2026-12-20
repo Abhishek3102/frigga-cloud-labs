@@ -7,6 +7,7 @@ if (env.QDRANT_URL && env.QDRANT_API_KEY) {
   qdrantClient = new QdrantClient({
     url: env.QDRANT_URL,
     apiKey: env.QDRANT_API_KEY,
+    checkCompatibility: false,
   });
 }
 

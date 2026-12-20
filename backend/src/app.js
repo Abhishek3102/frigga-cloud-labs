@@ -11,6 +11,8 @@ import ticketsRouter from './routes/tickets.js';
 import chatRouter from './routes/chat.js';
 import webhooksRouter from './routes/webhooks.js';
 import adminRouter from './routes/admin.js';
+import profileRouter from './routes/profile.js';
+import { requireProfile, verifyToken } from './middleware/auth.js';
 
 const app = express();
 
@@ -64,10 +66,11 @@ app.get('/health', async (_req, res) => {
 });
 
 // API Routes
-app.use('/tickets', ticketsRouter);
-app.use('/chat', chatRouter);
+app.use('/profile', profileRouter);
+app.use('/tickets', verifyToken, requireProfile, ticketsRouter);
+app.use('/chat', verifyToken, requireProfile, chatRouter);
 app.use('/webhooks', webhooksRouter);
-app.use('/admin', adminRouter);
+app.use('/admin', verifyToken, requireProfile, adminRouter);
 
 // 404 and centralized error handling
 app.use(notFoundHandler);

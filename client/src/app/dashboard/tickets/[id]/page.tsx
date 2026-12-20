@@ -56,7 +56,7 @@ export default async function TicketDetailPage(props: { params: Promise<{ id: st
   return (
     <div className="max-w-5xl mx-auto pb-20">
       <div className="mb-6">
-        <Link href="/dashboard" className="text-gray-400 hover:text-white mb-4 inline-block">
+        <Link href="/dashboard" className="mb-4 inline-flex items-center gap-2 text-sm text-gray-400 transition hover:text-white">
           &larr; Back to Dashboard
         </Link>
       </div>
@@ -64,10 +64,10 @@ export default async function TicketDetailPage(props: { params: Promise<{ id: st
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Main Content */}
         <div className="lg:col-span-2 space-y-6">
-          <div className="bg-white/5 border border-white/10 rounded-xl p-6">
-            <div className="flex justify-between items-start mb-4">
-              <h1 className="text-2xl font-bold">{ticket.title}</h1>
-              <div className="flex items-center gap-3">
+          <div className="app-panel rounded-3xl p-6 sm:p-8">
+            <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{ticket.title}</h1>
+              <div className="flex flex-wrap items-center gap-3">
                 {ticket.assignee_email && (
                   <span className="text-sm text-gray-400 bg-white/5 px-3 py-1 rounded-full border border-white/10">
                     Assignee: <span className="text-white">{ticket.assignee_email}</span>
@@ -84,8 +84,9 @@ export default async function TicketDetailPage(props: { params: Promise<{ id: st
               </div>
             </div>
             
-            <div className="bg-black/30 rounded-lg p-4 mb-6">
-              <p className="text-gray-300 whitespace-pre-wrap">{ticket.description}</p>
+            <div className="mb-6 rounded-2xl border border-white/5 bg-black/25 p-5">
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-500">Request details</div>
+              <p className="whitespace-pre-wrap leading-7 text-gray-300">{ticket.description}</p>
             </div>
             
             {isWorker && (ticket.status === 'open' || ticket.status === 'pending_analysis') && (
@@ -111,7 +112,7 @@ export default async function TicketDetailPage(props: { params: Promise<{ id: st
 
           {/* Resolution Suggestions */}
           {!isPending && ticket.suggestions && (
-            <div className="bg-gradient-to-br from-blue-900/20 to-purple-900/20 border border-blue-500/20 rounded-xl p-6">
+            <div className="rounded-3xl border border-indigo-400/20 bg-gradient-to-br from-indigo-500/10 via-slate-900/80 to-cyan-500/5 p-6 sm:p-8">
               <h2 className="text-xl font-semibold mb-4 text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-emerald-400">
                 AI Resolution Steps
               </h2>
@@ -125,7 +126,7 @@ export default async function TicketDetailPage(props: { params: Promise<{ id: st
         {/* Sidebar */}
         <div className="space-y-6">
           {/* Analysis Panel */}
-          <div className="bg-white/5 border border-white/10 rounded-xl p-6">
+          <div className="app-panel rounded-3xl p-6">
             <h2 className="text-lg font-semibold mb-4">AI Analysis</h2>
             
             {isPending ? (
@@ -173,7 +174,7 @@ export default async function TicketDetailPage(props: { params: Promise<{ id: st
           
           {/* Similar Tickets Panel */}
           {!isPending && ticket.similar_tickets && ticket.similar_tickets.length > 0 && (
-            <div className="bg-white/5 border border-white/10 rounded-xl p-6">
+            <div className="app-panel rounded-3xl p-6">
               <h2 className="text-lg font-semibold mb-4">Similar Past Issues</h2>
               <ul className="space-y-3">
                 {ticket.similar_tickets.map((stId: string) => (

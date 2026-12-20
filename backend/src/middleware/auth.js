@@ -1,6 +1,8 @@
 import jwt from 'jsonwebtoken';
 import jwksClient from 'jwks-rsa';
 import { env } from '../config/env.js';
+import axios from 'axios';
+import { UserProfile } from '../models/UserProfile.js';
 
 function getClerkJwksUri() {
   // Clerk publishable key encodes the frontend API domain after pk_test_ or pk_live_
@@ -29,6 +31,23 @@ const client = jwksUri
       rateLimit: true,
     })
   : null;
+
+const clerkUserCache = new Map();
+async function getClerkUser(userId) {
+  const cached = clerkUserCache.get(userId);
+  if (cached && cached.expiresAt > Date.now()) return cached.user;
+  if (!env.CLERK_SECRET_KEY) return null;
+  const response = await axios.get(`https://api.clerk.com/v1/users/${userId}`, {
+    headers: { Authorization: `Bearer ${env.CLERK_SECRET_KEY}` },
+    timeout: 5000,
+  });
+  clerkUserCache.set(userId, { user: response.data, expiresAt: Date.now() + 60_000 });
+  return response.data;
+}
+
+export function clearClerkUserCache(userId) {
+  clerkUserCache.delete(userId);
+}
 
 function getKey(header, callback) {
   if (!client) {
@@ -67,14 +86,51 @@ export async function verifyToken(req, res, next) {
       return next();
     }
 
-    // Fallback if JWKS URI cannot be derived (e.g., local test without Clerk PK)
-    const decoded = jwt.decode(token);
-    if (!decoded || !decoded.sub) {
-      return res.status(401).json({ error: 'Invalid token claims' });
-    }
-    req.userId = decoded.sub;
-    return next();
+    return res.status(503).json({ error: 'Authentication verification is not configured' });
   } catch {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
 }
+
+export async function requireProfile(req, res, next) {
+  try {
+    const profile = await UserProfile.findOne({ user_id: req.userId }).select('_id');
+    if (!profile) {
+      return res.status(403).json({ error: 'Complete your profile before continuing', code: 'PROFILE_REQUIRED' });
+    }
+    req.profileComplete = true;
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export function requireRole(role) {
+  return async (req, res, next) => {
+    try {
+      const user = await getClerkUser(req.userId);
+      const actualRole = user?.public_metadata?.role || 'user';
+      if (actualRole !== role) return res.status(403).json({ error: 'Forbidden' });
+      req.userRole = actualRole;
+      return next();
+    } catch {
+      return res.status(503).json({ error: 'Could not verify user permissions' });
+    }
+  };
+}
+
+export function requireAnyRole(roles) {
+  return async (req, res, next) => {
+    try {
+      const user = await getClerkUser(req.userId);
+      const actualRole = user?.public_metadata?.role || 'user';
+      if (!roles.includes(actualRole)) return res.status(403).json({ error: 'Forbidden' });
+      req.userRole = actualRole;
+      return next();
+    } catch {
+      return res.status(503).json({ error: 'Could not verify user permissions' });
+    }
+  };
+}
+
+export { getClerkUser };
