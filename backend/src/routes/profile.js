@@ -18,8 +18,9 @@ router.get('/', verifyToken, async (req, res, next) => {
   try {
     const profile = await UserProfile.findOne({ user_id: req.userId }).lean();
     const clerkUser = await getClerkUser(req.userId);
+    const isAdmin = clerkUser?.public_metadata?.role === 'admin';
     return res.json({
-      complete: Boolean(profile && clerkUser?.public_metadata?.profile_complete === true),
+      complete: isAdmin || Boolean(profile && clerkUser?.public_metadata?.profile_complete === true),
       role: clerkUser?.public_metadata?.role || 'user',
       profile: profile ? {
         name: profile.name,

@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import axios from 'axios';
 import { z } from 'zod';
 import { Ticket } from '../models/Ticket.js';
-import { verifyToken, requireAnyRole, requireRole } from '../middleware/auth.js';
+import { verifyToken, requireAnyRole, requireRole, getClerkUser } from '../middleware/auth.js';
 import { aiRateLimiter } from '../middleware/security.js';
 import { getRedis } from '../config/redis.js';
 import { env } from '../config/env.js';
@@ -16,7 +16,10 @@ const router = Router();
 
 async function canViewTicket(userId, ticket) {
   const profile = await UserProfile.findOne({ user_id: userId }).select('role department');
-  if (!profile) return false;
+  if (!profile) {
+    const user = await getClerkUser(userId);
+    return user?.public_metadata?.role === 'admin';
+  }
   if (profile.role === 'admin') return true;
   if (profile.role === 'worker') return profile.department === ticket.department;
   return ticket.user_id === userId;

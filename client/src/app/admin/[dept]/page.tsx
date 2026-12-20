@@ -1,4 +1,4 @@
-import { auth, currentUser } from "@clerk/nextjs/server";
+﻿import { auth, currentUser } from "@clerk/nextjs/server";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Ticket as TicketIcon } from "lucide-react";
@@ -7,24 +7,24 @@ import Navbar from "@/components/Navbar";
 async function getDepartmentTickets(dept: string) {
   const { getToken } = await auth();
   const token = await getToken();
-  
+
   if (!token) return [];
-  
+
   const backendUrl = process.env.API_URL || "http://localhost:8000";
-  
+
   try {
     const res = await fetch(`${backendUrl}/tickets/department/${dept}`, {
       headers: {
         Authorization: `Bearer ${token}`
       },
-      cache: "no-store", 
+      cache: "no-store",
     });
-    
+
     if (!res.ok) {
       console.error("Failed to fetch tickets");
       return [];
     }
-    
+
     return res.json();
   } catch (error) {
     console.error("Error fetching tickets:", error);
@@ -32,17 +32,32 @@ async function getDepartmentTickets(dept: string) {
   }
 }
 
+async function getDepartmentWorkers(dept: string) {
+  const { getToken } = await auth();
+  const token = await getToken();
+  if (!token) return [];
+  try {
+    const res = await fetch(`${process.env.API_URL || 'http://localhost:8000'}/admin/departments/${dept}/workers`, {
+      headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+    });
+    return res.ok ? res.json() : [];
+  } catch (error) {
+    console.error(`Failed to load workers for ${dept}:`, error);
+    return [];
+  }
+}
+
 export default async function AdminDepartmentPage({ params }: { params: Promise<{ dept: string }> }) {
   const user = await currentUser();
   const role = user?.publicMetadata?.role;
-  
+
   if (role !== 'admin') {
     redirect('/dashboard');
   }
-  
+
   const { dept } = await params;
-  const tickets = await getDepartmentTickets(dept);
-  
+  const [tickets, workers] = await Promise.all([getDepartmentTickets(dept), getDepartmentWorkers(dept)]);
+
   const resolvedTickets = tickets.filter((t: any) => t.status === 'resolved');
   const unresolvedTickets = tickets.filter((t: any) => t.status !== 'resolved');
 
@@ -58,7 +73,32 @@ export default async function AdminDepartmentPage({ params }: { params: Promise<
           <h1 className="text-3xl font-bold capitalize tracking-tight sm:text-4xl">{dept.replace('-', ' ')} Department</h1>
           <p className="mt-2 text-gray-400">Viewing all tickets for this department.</p>
         </div>
-        
+
+        <section className="mb-10">
+          <div className="mb-4 flex items-end justify-between gap-4">
+            <div>
+              <h2 className="text-2xl font-semibold">Department workers</h2>
+              <p className="mt-1 text-sm text-slate-400">Ticket workload for every worker assigned to this team.</p>
+            </div>
+          </div>
+          {workers.length === 0 ? (
+            <div className="app-panel rounded-2xl p-5 text-sm text-slate-400">No workers are assigned to this department yet.</div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {workers.map((worker: { user_id: string; name: string; current: number; resolved: number; total: number }) => (
+                <div key={worker.user_id} className="app-panel rounded-2xl p-5">
+                  <div className="truncate font-semibold text-white">{worker.name}</div>
+                  <div className="mt-4 grid grid-cols-3 gap-2 border-t border-white/10 pt-3 text-center">
+                    <div><div className="text-lg font-bold text-cyan-200">{worker.current}</div><div className="text-[10px] uppercase tracking-wide text-slate-500">Current</div></div>
+                    <div><div className="text-lg font-bold text-emerald-200">{worker.resolved}</div><div className="text-[10px] uppercase tracking-wide text-slate-500">Resolved</div></div>
+                    <div><div className="text-lg font-bold text-slate-200">{worker.total}</div><div className="text-[10px] uppercase tracking-wide text-slate-500">Total</div></div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         {tickets.length === 0 ? (
           <div className="app-panel rounded-3xl border-dashed px-6 py-20 text-center">
             <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-400/10 text-indigo-200 ring-1 ring-indigo-300/20"><TicketIcon className="h-8 w-8" /></div>
@@ -74,9 +114,9 @@ export default async function AdminDepartmentPage({ params }: { params: Promise<
               ) : (
                 <div className="grid gap-4">
                   {unresolvedTickets.map((ticket: any) => (
-                    <Link 
-                      href={`/dashboard/tickets/${ticket._id}`} 
-                      key={ticket._id}
+                    <Link
+                      href={`/dashboard/tickets/${ticket.id || ticket._id}`}
+                      key={ticket.id || ticket._id}
                       className="app-panel app-panel-hover group block rounded-2xl p-5"
                     >
                       <div className="flex justify-between items-start">
@@ -87,6 +127,10 @@ export default async function AdminDepartmentPage({ params }: { params: Promise<
                           <p className="text-sm text-gray-400 mt-2 line-clamp-2 max-w-2xl">
                             {ticket.description || "No description provided."}
                           </p>
+                          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                            {ticket.assignee_email && <span>Assigned to {ticket.assignee_email}</span>}
+                            {ticket.jira_issue_key && <span className="text-cyan-200">Jira {ticket.jira_issue_key}</span>}
+                          </div>
                         </div>
                         <div className="flex flex-col items-end gap-2">
                           <span className={`px-3 py-1 rounded-full text-xs font-medium ${
@@ -110,9 +154,9 @@ export default async function AdminDepartmentPage({ params }: { params: Promise<
               ) : (
                 <div className="grid gap-4">
                   {resolvedTickets.map((ticket: any) => (
-                    <Link 
-                      href={`/dashboard/tickets/${ticket._id}`} 
-                      key={ticket._id}
+                    <Link
+                      href={`/dashboard/tickets/${ticket.id || ticket._id}`}
+                      key={ticket.id || ticket._id}
                       className="app-panel app-panel-hover group block rounded-2xl p-5 opacity-75"
                     >
                       <div className="flex justify-between items-start">

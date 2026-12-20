@@ -9,6 +9,7 @@
     "dev": "node --watch src/server.js",
     "seed": "node src/scripts/seed.js",
     "seed:clerk": "node src/scripts/seed-clerk-users.js",
+    "seed:demo-tickets": "node src/scripts/seed-demo-tickets.js",
     "test": "node --test ../test/*.js"
   },
   "keywords": [],

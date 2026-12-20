@@ -94,12 +94,19 @@ export async function verifyToken(req, res, next) {
 
 export async function requireProfile(req, res, next) {
   try {
-    const profile = await UserProfile.findOne({ user_id: req.userId }).select('_id');
-    if (!profile) {
-      return res.status(403).json({ error: 'Complete your profile before continuing', code: 'PROFILE_REQUIRED' });
+    const profile = await UserProfile.findOne({ user_id: req.userId }).select('role');
+    if (profile) {
+      req.profileComplete = true;
+      req.userRole = profile.role;
+      return next();
     }
-    req.profileComplete = true;
-    return next();
+    const clerkUser = await getClerkUser(req.userId);
+    if (clerkUser?.public_metadata?.role === 'admin') {
+      req.profileComplete = true;
+      req.userRole = 'admin';
+      return next();
+    }
+    return res.status(403).json({ error: 'Complete your profile before continuing', code: 'PROFILE_REQUIRED' });
   } catch (error) {
     return next(error);
   }

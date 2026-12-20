@@ -11,7 +11,7 @@ export default clerkMiddleware(async (auth, request) => {
 
   const clerk = await clerkClient()
   const user = await clerk.users.getUser(userId)
-  if (user.publicMetadata.profile_complete !== true) {
+  if (user.publicMetadata.role !== 'admin' && user.publicMetadata.profile_complete !== true) {
     return NextResponse.redirect(new URL('/onboarding', request.url))
   }
 })

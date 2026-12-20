@@ -23,6 +23,7 @@ const historySchema = new mongoose.Schema(
 
 const ticketSchema = new mongoose.Schema(
   {
+    seed_tag: { type: String, trim: true, unique: true, sparse: true },
     title: { type: String, trim: true, maxlength: 200 },
     description: { type: String, trim: true, maxlength: 5000 },
     issue: { type: String, trim: true, maxlength: 5000 },

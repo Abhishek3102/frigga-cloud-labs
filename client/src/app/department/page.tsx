@@ -62,7 +62,7 @@ export default async function DepartmentPage() {
           </div>
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
             {departments.map((item: any) => (
-              <Link key={item.slug} href={`/department/${item.slug}`} className="app-panel app-panel-hover rounded-2xl p-6">
+              <Link key={item.slug} href={`/admin/${item.slug}`} className="app-panel app-panel-hover rounded-2xl p-6">
                 <div className="mb-5 flex items-center justify-between">
                   <div className="rounded-xl bg-cyan-400/10 p-3 text-cyan-200"><Building2 size={22} /></div>
                   <ArrowRight size={18} className="text-slate-500" />

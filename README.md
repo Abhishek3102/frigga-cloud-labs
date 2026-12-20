@@ -73,7 +73,8 @@ Next.js (React) ──► Express.js API (Helmet, CORS, Rate Limit, Clerk JWT)
    cd backend && npm install && npm run seed
    cd ../client && npm install
    ```
-   > **Demo logins**: run `cd backend && npm run seed:clerk` to create or reset the Clerk demo accounts listed in `creds.txt`. These accounts use the Clerk instance configured by `backend/.env`. On first sign-in each account must complete the required profile setup. `npm run seed` also provisions these accounts before loading sample tickets.
+   > **Demo logins**: run `cd backend && npm run seed:clerk` to create or reset the Clerk demo accounts listed in `creds.txt`. These accounts use the Clerk instance configured by `backend/.env`. Worker accounts complete the required profile setup on first sign-in; admins go directly to the dashboard. `npm run seed` also provisions these accounts before loading sample tickets.
+   > **Real Jira demo issues**: configure `JIRA_DOMAIN`, `JIRA_USER_EMAIL`, `JIRA_API_TOKEN`, and `JIRA_PROJECT_KEY`, then run `cd backend && npm run seed:demo-tickets`. This creates real Jira Tasks for every seeded account and saves each returned Jira key on the matching MongoDB ticket. The operation uses stable demo labels and is safe to rerun.
 
 ---
 
