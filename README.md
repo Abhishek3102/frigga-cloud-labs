@@ -30,15 +30,9 @@
 ## 4. Application Architecture (HLD & LLD)
 
 ### High-Level Design (HLD)
-```text
-Next.js (React) ──► Express.js API (Helmet, CORS, Rate Limit, Clerk JWT)
-                         ├──► MongoDB (Tickets, Comments, History, ChatFeedback)
-                         ├──► Upstash Redis (Ticket Cache & 30m Chat History)
-                         ├──► Google Gemini (gemini-3.5-flash-lite + gemini-embedding-2)
-                         ├──► Qdrant (kb_embeddings @ 0.7, ticket_embeddings @ 0.88)
-                         ├──► Jira REST API & Webhook (/webhooks/jira)
-                         └──► Inbound Monitoring Alerts (/webhooks/alerts)
-```
+
+<img width="2688" height="1512" alt="Gemini_Generated_Image_3e82e343c5fcf925" src="https://github.com/user-attachments/assets/fda4e980-d9d6-4cd9-990f-8755d38d9a2d" />
+
 
 ### Design Decisions
 - **0.7 & 0.88 Thresholds**: Chat RAG uses `0.7` in `kb_embeddings` to skip the LLM and escalate directly when no relevant KB article exists; duplicate detection uses a stricter `0.88` in `ticket_embeddings` to avoid false merges.
@@ -129,3 +123,23 @@ See [AI_USAGE.md](file:///c:/frigga%20cloud%20labs/AI_USAGE.md) for the full log
 - **AI Review**: AI-generated severity, classification, and KB answers can be wrong and should be reviewed by engineers.
 - **Sweeper Scaling**: Runs in-process inside the API server and would require a distributed lock for multi-instance deployments.
 - **Frontend Tests**: Automated tests cover backend routes, utilities, and logical flows (`cd backend && npm test`); there are no automated browser/UI tests for the Next.js frontend.
+
+
+---
+
+# SCREENSHOTS : 
+
+<img width="1998" height="1609" alt="image" src="https://github.com/user-attachments/assets/e7941dd9-1ae5-4145-a0db-88001afc0212" />
+
+---
+
+<img width="1096" height="912" alt="image" src="https://github.com/user-attachments/assets/70231171-3c0f-4131-8df9-2cf8cb3d3a3f" />
+
+
+---
+
+<img width="556" height="750" alt="image" src="https://github.com/user-attachments/assets/4553c5d0-e898-458e-bdd4-217f5bcbda2e" />
+
+
+
+
