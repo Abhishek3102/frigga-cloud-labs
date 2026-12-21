@@ -23,12 +23,14 @@ const historySchema = new mongoose.Schema(
 
 const ticketSchema = new mongoose.Schema(
   {
+    record_type: { type: String, enum: ['ticket', 'knowledge'], default: 'ticket', index: true },
     seed_tag: { type: String, trim: true, unique: true, sparse: true },
     title: { type: String, trim: true, maxlength: 200 },
     description: { type: String, trim: true, maxlength: 5000 },
     issue: { type: String, trim: true, maxlength: 5000 },
     // Atlas Vector Search autoEmbed indexes this text field; no external vector store is used.
     embedding: { type: String, trim: true, maxlength: 12000, index: false },
+    knowledge_content: { type: String, trim: true, maxlength: 12000 },
     department: {
       type: String,
       enum: DEPARTMENT_SLUGS,

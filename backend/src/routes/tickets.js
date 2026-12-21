@@ -7,7 +7,9 @@ import { verifyToken, requireAnyRole, requireRole, getClerkUser } from '../middl
 import { aiRateLimiter } from '../middleware/security.js';
 import { getRedis } from '../config/redis.js';
 import { env } from '../config/env.js';
-import { classifyDepartment, runTicketAnalysisPipeline, updateTicketSearchText } from '../services/aiService.js';
+import { updateTicketSearchText } from '../services/aiService.js';
+import { createAndAnalyzeTicket } from '../services/ticketWorkflow.js';
+import { addJiraComment, syncTicketStatusToJira } from '../services/jiraSync.js';
 import { redactSecrets } from '../utils/redact.js';
 import { normalizeDepartment } from '../utils/sla.js';
 import { UserProfile } from '../models/UserProfile.js';
@@ -15,6 +17,7 @@ import { UserProfile } from '../models/UserProfile.js';
 const router = Router();
 
 async function canViewTicket(userId, ticket) {
+  if (ticket.record_type === 'knowledge') return false;
   const profile = await UserProfile.findOne({ user_id: userId }).select('role department');
   if (!profile) {
     const user = await getClerkUser(userId);
@@ -46,37 +49,15 @@ router.post('/', verifyToken, aiRateLimiter, async (req, res, next) => {
     const safeDesc = redactSecrets(parsed.data.description);
     const rawDept = parsed.data.department;
 
-    let department;
-    let confidence = 1;
-    let needsTriage = false;
-
-    if (rawDept) {
-      department = normalizeDepartment(rawDept);
-    } else {
-      const cls = await classifyDepartment(safeDesc);
-      department = cls.department;
-      confidence = cls.confidence;
-      needsTriage = cls.needs_triage;
-    }
-
-    const ticket = await Ticket.create({
+    const normalizedDepartment = rawDept ? normalizeDepartment(rawDept) : undefined;
+    const { ticket, classification } = await createAndAnalyzeTicket({
+      userId: req.userId,
       title: safeTitle,
       description: safeDesc,
-      embedding: `${safeTitle}\n${safeDesc}`,
-      department,
-      classification_confidence: confidence,
-      needs_triage: needsTriage,
-      status: 'pending_analysis',
-      user_id: req.userId,
-      created_at: new Date().toISOString(),
-      history: [{ actor_id: req.userId, action: 'created', details: `Routed to ${department}` }],
+      department: normalizedDepartment,
+      source: 'ticket form',
     });
-
     const ticketId = ticket._id.toString();
-
-    setImmediate(() => {
-      runTicketAnalysisPipeline(ticketId, safeDesc);
-    });
 
     const redis = getRedis();
     if (redis) {
@@ -86,8 +67,8 @@ router.post('/', verifyToken, aiRateLimiter, async (req, res, next) => {
     return res.status(201).json({
       ticket_id: ticketId,
       status: 'pending_analysis',
-      department,
-      needs_triage: needsTriage,
+      department: classification.department,
+      needs_triage: classification.needs_triage,
     });
   } catch (error) {
     next(error);
@@ -178,7 +159,7 @@ router.get('/department/:dept', verifyToken, requireAnyRole(['worker', 'admin'])
       if (!profile || profile.department !== dept) return res.status(403).json({ error: 'Department access denied' });
     }
     const { status, severity, page, limit } = req.query;
-    const query = { department: dept };
+    const query = { department: dept, record_type: { $ne: 'knowledge' } };
     if (status) query.status = String(status);
     if (severity) query.severity = String(severity).toUpperCase();
 
@@ -236,6 +217,7 @@ router.patch('/:ticketId/status', verifyToken, requireRole('worker'), async (req
 
     const ticket = await Ticket.findById(ticketId);
     if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
+    if (ticket.record_type === 'knowledge') return res.status(404).json({ error: 'Ticket not found' });
     if (ticket.department !== profile.department) {
       return res.status(403).json({ error: 'Ticket is outside your department' });
     }
@@ -276,11 +258,22 @@ router.patch('/:ticketId/status', verifyToken, requireRole('worker'), async (req
     }
 
     const updated = await Ticket.findOneAndUpdate(
-      { _id: ticketId, department: profile.department, status: ticket.status },
+      { _id: ticketId, record_type: { $ne: 'knowledge' }, department: profile.department, status: ticket.status },
       update,
       { new: true },
     );
     if (!updated) return res.status(409).json({ error: 'Ticket changed while you were updating it. Refresh and try again.' });
+    if (updated.jira_issue_key) {
+      try {
+        await syncTicketStatusToJira(updated.jira_issue_key, nextStatus);
+        await Ticket.updateOne({ _id: updated._id }, { $set: { jira_sync: 'synced' } });
+        updated.jira_sync = 'synced';
+      } catch (jiraError) {
+        console.warn(`Jira status sync failed for ${updated.jira_issue_key}:`, jiraError.message);
+        await Ticket.updateOne({ _id: updated._id }, { $set: { jira_sync: 'failed' } });
+        updated.jira_sync = 'failed';
+      }
+    }
     const redis = getRedis();
     if (redis) await redis.del(`tickets:${updated.user_id}`).catch(() => {});
     return res.json(updated.toJSON());
@@ -298,7 +291,8 @@ router.post('/:ticketId/accept', verifyToken, requireRole('worker'), async (req,
     }
 
     const profile = await UserProfile.findOne({ user_id: req.userId }).select('department role');
-    const target = await Ticket.findById(ticketId).select('department');
+    const target = await Ticket.findById(ticketId).select('department record_type');
+    if (target?.record_type === 'knowledge') return res.status(404).json({ error: 'Ticket not found' });
     if (!profile || profile.role !== 'worker' || !target || profile.department !== target.department) {
       return res.status(403).json({ error: 'Ticket is outside your department' });
     }
@@ -322,7 +316,7 @@ router.post('/:ticketId/accept', verifyToken, requireRole('worker'), async (req,
 
     // Atomic claim: only one engineer can transition from 'open' -> 'in_progress'
     const claimed = await Ticket.findOneAndUpdate(
-      { _id: ticketId, status: 'open' },
+      { _id: ticketId, record_type: { $ne: 'knowledge' }, status: 'open' },
       {
         $set: {
           status: 'in_progress',
@@ -392,6 +386,17 @@ router.post('/:ticketId/accept', verifyToken, requireRole('worker'), async (req,
       });
     }
 
+    if (jiraKey) {
+      try {
+        await syncTicketStatusToJira(jiraKey, 'in_progress');
+        jiraSync = 'synced';
+      } catch (err) {
+        console.warn(`Jira claim status sync failed for ${jiraKey}:`, err.message);
+        jiraSync = 'failed';
+      }
+      await Ticket.findByIdAndUpdate(ticketId, { $set: { jira_sync: jiraSync } });
+    }
+
     return res.json({
       status: 'success',
       assignee_id: req.userId,
@@ -419,8 +424,8 @@ router.post('/:ticketId/comments', verifyToken, async (req, res, next) => {
     const profile = await UserProfile.findOne({ user_id: req.userId }).select('role');
     const authorRole = profile.role === 'worker' ? 'engineer' : profile.role;
 
-    const updated = await Ticket.findByIdAndUpdate(
-      ticketId,
+    const updated = await Ticket.findOneAndUpdate(
+      { _id: ticketId, record_type: { $ne: 'knowledge' } },
       {
         $push: {
           comments: {
@@ -434,6 +439,17 @@ router.post('/:ticketId/comments', verifyToken, async (req, res, next) => {
       { new: true }
     );
     if (!updated) return res.status(404).json({ error: 'Not found' });
+    if (updated.jira_issue_key) {
+      try {
+        await addJiraComment(updated.jira_issue_key, body);
+        await Ticket.updateOne({ _id: updated._id }, { $set: { jira_sync: 'synced' } });
+        updated.jira_sync = 'synced';
+      } catch (jiraError) {
+        console.warn(`Jira comment sync failed for ${updated.jira_issue_key}:`, jiraError.message);
+        await Ticket.updateOne({ _id: updated._id }, { $set: { jira_sync: 'failed' } });
+        updated.jira_sync = 'failed';
+      }
+    }
     return res.status(201).json(updated.toJSON());
   } catch (error) {
     next(error);
@@ -453,7 +469,7 @@ router.post('/:ticketId/resolve', verifyToken, requireRole('worker'), async (req
     const profile = await UserProfile.findOne({ user_id: req.userId }).select('department role');
     if (!profile || profile.role !== 'worker') return res.status(403).json({ error: 'Worker access required' });
     const updated = await Ticket.findOneAndUpdate(
-      { _id: ticketId, department: profile.department, assignee_id: req.userId, status: 'in_progress' },
+      { _id: ticketId, record_type: { $ne: 'knowledge' }, department: profile.department, assignee_id: req.userId, status: 'in_progress' },
       {
         $set: {
           status: 'resolved',
@@ -497,8 +513,8 @@ router.post('/:ticketId/reopen', verifyToken, async (req, res, next) => {
     if (!mongoose.Types.ObjectId.isValid(ticketId)) {
       return res.status(400).json({ error: 'Invalid ticket ID' });
     }
-    const updated = await Ticket.findByIdAndUpdate(
-      ticketId,
+    const updated = await Ticket.findOneAndUpdate(
+      { _id: ticketId, record_type: { $ne: 'knowledge' } },
       {
         $set: { status: 'open', resolved_at: null },
         $push: { history: { actor_id: req.userId, action: 'reopened', details: 'Ticket reopened' } },
@@ -520,12 +536,12 @@ router.post('/:ticketId/merge', verifyToken, async (req, res, next) => {
     if (!mongoose.Types.ObjectId.isValid(ticketId) || !mongoose.Types.ObjectId.isValid(parentTicketId)) {
       return res.status(400).json({ error: 'Invalid ticket ID' });
     }
-    await Ticket.findByIdAndUpdate(ticketId, {
+    await Ticket.findOneAndUpdate({ _id: ticketId, record_type: { $ne: 'knowledge' } }, {
       $set: { parent_ticket_id: parentTicketId, status: 'closed' },
       $push: { history: { actor_id: req.userId, action: 'merged', details: `Merged into ${parentTicketId}` } },
     });
-    const parent = await Ticket.findByIdAndUpdate(
-      parentTicketId,
+    const parent = await Ticket.findOneAndUpdate(
+      { _id: parentTicketId, record_type: { $ne: 'knowledge' } },
       { $inc: { affected_users_count: 1 } },
       { new: true }
     );

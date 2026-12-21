@@ -4,8 +4,8 @@ import { verifyToken } from '../middleware/auth.js';
 import { aiRateLimiter } from '../middleware/security.js';
 import { getRedis } from '../config/redis.js';
 import { env } from '../config/env.js';
-import { classifyDepartment, generateChatRagResponse } from '../services/aiService.js';
-import { Ticket } from '../models/Ticket.js';
+import { generateChatRagResponse } from '../services/aiService.js';
+import { createAndAnalyzeTicket } from '../services/ticketWorkflow.js';
 import { ChatFeedback } from '../models/ChatFeedback.js';
 import { ChatQuota } from '../models/ChatQuota.js';
 import { redactSecrets } from '../utils/redact.js';
@@ -27,11 +27,13 @@ const feedbackSchema = z.object({
 const BASIC_FAQS = {
   'how can u help me':
     'I am an AI IT Support agent. I can help you troubleshoot issues like VPN access, password resets, Wi-Fi connectivity, and more. Just describe your problem!',
-  'what can you do':
-    "I can assist you with IT support tasks. If I don't know the answer, I can route your issue to the correct department.",
   hi: 'Hello! How can I help you with your IT issues today?',
   hello: 'Hi there! What IT problem are you facing today?',
 };
+
+function isPlatformQuestion(message) {
+  return /\b(frigga|this platform|the platform|the app|dashboard|onboarding|department page|admin page|current issues|jira sync|jira integration|chat widget|profile setup|sign in|sign up|user role|worker role|admin role|ticket workflow|knowledge base|vector search|embedding|analytics|how do i (?:use|view|open|access|create|find)|how does (?:the )?(?:app|platform|dashboard|ticket workflow|jira integration))\b/i.test(message);
+}
 
 async function appendChatMessage(userId, role, content) {
   const redis = getRedis();
@@ -141,38 +143,45 @@ router.post('/', verifyToken, aiRateLimiter, async (req, res, next) => {
           limit: 24,
         } },
         { $match: { status: 'resolved', $or: [
+          { knowledge_content: { $type: 'string', $ne: '' } },
           { resolution_note: { $type: 'string', $ne: '' } },
           { suggestions: { $type: 'string', $ne: '' } },
         ] } },
         { $set: { vector_score: { $meta: 'vectorSearchScore' } } },
         { $match: { vector_score: { $gte: 0.65 } } },
         { $limit: 4 },
-        { $project: { title: 1, department: 1, resolution_note: 1, suggestions: 1, score: '$vector_score', _id: 0 } },
-        { $set: { page_content: { $concat: [
-          'Issue: ', { $ifNull: ['$title', 'Support request'] },
-          '\nDepartment: ', { $ifNull: ['$department', ''] },
-          '\nResolution: ', { $ifNull: ['$resolution_note', ''] },
-          '\nTroubleshooting: ', { $ifNull: ['$suggestions', ''] },
+        { $project: { title: 1, department: 1, resolution_note: 1, suggestions: 1, knowledge_content: 1, record_type: 1, score: '$vector_score', _id: 0 } },
+        { $set: { page_content: { $cond: [
+          { $eq: ['$record_type', 'knowledge'] },
+          { $concat: ['Platform guide: ', { $ifNull: ['$title', 'Frigga Cloud Labs'] }, '\n', { $ifNull: ['$knowledge_content', ''] }] },
+          { $concat: [
+            'Issue: ', { $ifNull: ['$title', 'Support request'] },
+            '\nDepartment: ', { $ifNull: ['$department', ''] },
+            '\nResolution: ', { $ifNull: ['$resolution_note', ''] },
+            '\nTroubleshooting: ', { $ifNull: ['$suggestions', ''] },
+          ] },
         ] } } },
       ]);
     } catch (searchError) {
       console.warn('MongoDB knowledge vector search warning:', searchError.message);
     }
 
-    // If no chunk passes 0.7, skip LLM and escalate directly
+    // If no retrieved record passes the relevance threshold, answer platform questions safely or escalate IT issues.
     if (!hits.length) {
-      const cls = await classifyDepartment(msg);
-      await Ticket.create({
-        user_id: req.userId,
-        issue: msg,
+      if (isPlatformQuestion(msg)) {
+        const answer = 'I could not find enough verified platform-guide information to answer that yet. Please try asking about a specific page, role, ticket workflow, or integration.';
+        await appendChatMessage(req.userId, 'user', msg);
+        await appendChatMessage(req.userId, 'assistant', answer);
+        res.write(answer);
+        return res.end();
+      }
+      const { classification } = await createAndAnalyzeTicket({
+        userId: req.userId,
+        title: msg.slice(0, 200),
         description: msg,
-        embedding: msg,
-        department: cls.department,
-        classification_confidence: cls.confidence,
-        needs_triage: cls.needs_triage,
-        status: 'open',
+        source: 'chat escalation',
       });
-      const routeMsg = `I couldn't find a matching knowledge base article, so I've routed your issue to the **${cls.department}** department. A support engineer will assist you shortly.`;
+      const routeMsg = `I couldn't find a matching knowledge base article, so I've routed your issue to the **${classification.department}** department for analysis. A support engineer will assist you shortly.`;
       await appendChatMessage(req.userId, 'user', msg);
       await appendChatMessage(req.userId, 'assistant', routeMsg);
       res.write(routeMsg);
@@ -196,18 +205,20 @@ router.post('/', verifyToken, aiRateLimiter, async (req, res, next) => {
 
     let finalReply = rag.answer;
     if (rag.shouldEscalate || rag.confidence < 0.5) {
-      const cls = await classifyDepartment(msg);
-      await Ticket.create({
-        user_id: req.userId,
-        issue: msg,
+      if (isPlatformQuestion(msg)) {
+        finalReply = 'I could not verify a reliable answer to that platform question from the available guide. Please try asking about a specific page, role, ticket workflow, or integration.';
+        await appendChatMessage(req.userId, 'user', msg);
+        await appendChatMessage(req.userId, 'assistant', finalReply);
+        res.write(finalReply);
+        return res.end();
+      }
+      const { classification } = await createAndAnalyzeTicket({
+        userId: req.userId,
+        title: msg.slice(0, 200),
         description: msg,
-        embedding: msg,
-        department: cls.department,
-        classification_confidence: cls.confidence,
-        needs_triage: cls.needs_triage,
-        status: 'open',
+        source: 'chat escalation',
       });
-      finalReply += `\n\nI've also routed your issue to the **${cls.department}** department for follow-up.`;
+      finalReply += `\n\nI've also routed your issue to the **${classification.department}** department for analysis and follow-up.`;
     } else if (sourceTitles.length > 0) {
       const citations = sourceTitles.map((s) => `${s.title} (${s.score})`).join(', ');
       finalReply += `\n\n_Sources: ${citations}_`;

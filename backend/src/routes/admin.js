@@ -42,7 +42,7 @@ async function getWorkersByDepartment() {
 router.get('/departments', verifyToken, requireRole('admin'), async (_req, res, next) => {
   try {
     const [tickets, workers] = await Promise.all([
-      Ticket.aggregate([{ $group: { _id: { department: '$department', status: '$status' }, count: { $sum: 1 } } }]),
+      Ticket.aggregate([{ $match: { record_type: { $ne: 'knowledge' } } }, { $group: { _id: { department: '$department', status: '$status' }, count: { $sum: 1 } } }]),
       getWorkersByDepartment(),
     ]);
     const departments = DEPARTMENT_SLUGS.map((slug) => {
@@ -70,7 +70,7 @@ router.get('/departments/:dept/workers', verifyToken, requireRole('admin'), asyn
     const [workers, counts] = await Promise.all([
       getWorkersByDepartment().then((allWorkers) => allWorkers.filter((worker) => worker.department === dept)),
       Ticket.aggregate([
-        { $match: { department: dept, assignee_id: { $type: 'string' } } },
+        { $match: { record_type: { $ne: 'knowledge' }, department: dept, assignee_id: { $type: 'string' } } },
         { $group: {
           _id: '$assignee_id',
           resolved: { $sum: { $cond: [{ $eq: ['$status', 'resolved'] }, 1, 0] } },
@@ -93,9 +93,10 @@ router.get('/departments/:dept/workers', verifyToken, requireRole('admin'), asyn
 router.get('/analytics', verifyToken, requireRole('admin'), async (_req, res, next) => {
   try {
     const [byDepartment, bySeverity, slaStats, chatStats] = await Promise.all([
-      Ticket.aggregate([{ $group: { _id: '$department', count: { $sum: 1 } } }]),
-      Ticket.aggregate([{ $group: { _id: '$severity', count: { $sum: 1 } } }]),
+      Ticket.aggregate([{ $match: { record_type: { $ne: 'knowledge' } } }, { $group: { _id: '$department', count: { $sum: 1 } } }]),
+      Ticket.aggregate([{ $match: { record_type: { $ne: 'knowledge' } } }, { $group: { _id: '$severity', count: { $sum: 1 } } }]),
       Ticket.aggregate([
+        { $match: { record_type: { $ne: 'knowledge' } } },
         {
           $group: {
             _id: null,

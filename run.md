@@ -56,6 +56,14 @@ The four department slugs used by the app are `network`, `identity`, `endpoint`,
 
 The ticket record is the source of truth for this app. It includes the original description, department, status, severity, assignment, optional Jira key, analysis, suggestions, comments, and an audit history.
 
+Ticket form submissions and chatbot escalations now share the same `createAndAnalyzeTicket` workflow. Both classify the request, create a `pending_analysis` MongoDB ticket, and start the same Gemini analysis and Atlas similarity search. Tickets created from chat include a `chat escalation` history detail so the origin is visible in the audit trail.
+
+### Platform knowledge used by chat
+
+`run.md` is also the source document for platform knowledge. It explains the actual routes, roles, ticket lifecycle, Jira behavior, chat limits, and services in this repository. Run `npm run seed:platform-knowledge` from `backend/` to split the guide into searchable sections and upsert them into the existing MongoDB `tickets` collection as records with `record_type: "knowledge"`. Their `embedding` field contains the section text and `knowledge_content` holds the answer source; the existing Atlas auto-embedding index generates and refreshes the vectors. This uses the current `MONGODB_VECTOR_INDEX` and needs no new credentials or additional vector index.
+
+Chat searches these knowledge records alongside resolved support tickets. It sends retrieved text to Gemini, which answers platform questions only from that evidence and cites the retrieved section titles. Knowledge records are excluded from ticket queues, worker actions, and admin ticket analytics. If a recognizable platform question has no matching guide section, the assistant says it could not verify the answer instead of opening an unrelated IT ticket. New or edited sections in this guide become searchable after rerunning the seed command and waiting for Atlas to refresh its index.
+
 ## Worker ticket queue and status changes
 
 Workers' dashboard summary includes unassigned `open` tickets from their own department, plus tickets assigned to that worker that are in progress or awaiting analysis. A worker can open a ticket preview without leaving the dashboard.
@@ -82,13 +90,13 @@ The API's ticket detail route checks access: admins may view any ticket, a worke
 
 The chat UI posts each user message to `POST /chat`. The API redacts secrets and first handles a few exact basic greetings/FAQ prompts. For other messages, it searches the MongoDB tickets collection with Atlas Vector Search using the `embedding` field and the index named by `MONGODB_VECTOR_INDEX` (default `autoembed_index`).
 
-- The search retrieves resolved tickets with resolution notes or AI troubleshooting suggestions. Gemini drafts an answer from that resolution context.
-- If no resolved ticket matches, or Gemini says the evidence is insufficient, the API classifies the issue and creates a ticket for the appropriate department.
+- The search retrieves resolved tickets with resolution notes or AI troubleshooting suggestions, plus seeded `record_type: "knowledge"` sections from this guide. Gemini drafts an evidence based answer from whichever relevant context Atlas returns.
+- If no relevant resolved ticket or platform-guide section matches, or Gemini says the evidence for an IT issue is insufficient, the API classifies the issue and creates a ticket for the appropriate department. Recognized platform questions with insufficient guide evidence get a clear fallback and do not create an unrelated IT ticket.
 - Redis, when configured, stores only the latest 20 chat messages per user with a 30 minute expiry.
 - Each authenticated user's quota is stored in MongoDB: four chat requests per UTC day, with at least 20 seconds between requests. The limit includes the simple greeting/FAQ responses. The API rejects extra requests with HTTP 429 and a retry time; the site displays the remaining count and countdown.
 - `POST /chat/feedback` stores a rating and resolution/escalation flags in MongoDB for later admin analytics.
 
-The direct chat escalation path currently creates an `open` ticket but does not run the same full ticket analysis pipeline as `POST /tickets`. It also does not automatically create a Jira issue. This is a code-path difference, not a visual distinction.
+Chat escalation now uses the shared ticket creation and analysis workflow described above. It does not create a Jira issue at escalation time; Jira creation still happens when a worker accepts the ticket.
 
 ## Admin and department views
 
@@ -101,7 +109,7 @@ The analytics API aggregates ticket counts by department/severity, SLA breach co
 - The demo seeding script creates/finds actual Jira issues and stores their keys in the MongoDB ticket records.
 - The worker accept endpoint can create a Jira issue for an accepted ticket when the Jira domain, account email, API token, and project key are configured. It stores the Jira issue key and sync result on the ticket.
 - `POST /webhooks/jira` accepts Jira issue status events, checks `x-jira-webhook-secret` when configured, maps Jira's Done/Resolved/Closed to `resolved` and In Progress to `in_progress`, then updates the matching MongoDB ticket by Jira key.
-- The new status dropdown currently updates MongoDB and the ticket history. It does **not** call Jira to transition an existing Jira issue. The inbound webhook is Jira-to-app synchronization; the dropdown is not yet app-to-Jira synchronization.
+- The status dropdown updates MongoDB and history, then attempts the matching Jira transition for linked issues (`open` to Open/To Do/Backlog, `in_progress` to In Progress, and `resolved` to Done/Resolved/Closed). A worker's first claim also syncs the newly created Jira issue to In Progress. Comments added through the app are sent to the linked Jira issue as well. Jira failures do not roll back the MongoDB operation; they are logged and `jira_sync` is set to `failed`, while successful calls set it to `synced`. This is best-effort synchronous synchronization; there is no durable retry queue or in-app retry action yet, so failed syncs need manual reconciliation. The inbound webhook remains Jira-to-app synchronization and does not echo changes back to Jira.
 
 For Jira webhook events to match a ticket, that ticket needs a `jira_issue_key`. Configure Jira to send issue status events to the deployed backend's `/webhooks/jira` URL and configure the same shared secret in Jira and `JIRA_WEBHOOK_SECRET` in the backend environment.
 
