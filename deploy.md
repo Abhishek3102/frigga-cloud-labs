@@ -81,13 +81,12 @@ Do **not** put MongoDB, Gemini, Jira, Redis, or Qdrant secrets in Vercel. They b
 
 1. Deploy Render and copy its `https://…onrender.com` URL.
 2. Put that URL into both Vercel API URL variables above, then deploy Vercel.
-3. Copy Vercel’s production domain and set Render’s `ALLOWED_ORIGINS` to that exact origin, with no trailing slash. For example:  
-   `https://your-project.vercel.app`
+3. Add Vercel’s production domain to Render’s `ALLOWED_ORIGINS`, with no trailing slash. The current production origin `https://frigga-cloud-labs.vercel.app` is allowed by the backend directly; keeping it in Render's list makes the deployment setting explicit. For example, use `https://frigga-cloud-labs.vercel.app`.
 4. If using a custom frontend domain, include it too, comma-separated:  
    `https://your-project.vercel.app,https://app.yourdomain.com`
 5. Redeploy the Render service after changing `ALLOWED_ORIGINS`.
 
-This backend checks origins by exact match, so Vercel preview domains need to be added individually if you want previews to call the API.
+The backend normalizes trailing slashes and compares origins exactly, so Vercel preview domains need to be added individually if you want previews to call the API. After changing Render's `ALLOWED_ORIGINS`, restart/redeploy the backend so the new value is loaded.
 
 ## 4. Clerk production setup
 

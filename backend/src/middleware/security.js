@@ -10,14 +10,29 @@ export function applySecurityMiddleware(app) {
   app.use(helmet());
 
   // 2. Restrict CORS to configured origins (avoid wildcard * with credentials)
-  const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean);
+  const allowedOrigins = new Set([
+    'https://frigga-cloud-labs.vercel.app',
+    ...env.ALLOWED_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean),
+  ].map((origin) => {
+    try {
+      return new URL(origin).origin;
+    } catch {
+      return origin.replace(/\/+$/, '');
+    }
+  }));
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin || allowedOrigins.includes(origin)) {
+        let normalizedOrigin = origin;
+        try {
+          if (origin) normalizedOrigin = new URL(origin).origin;
+        } catch {
+          normalizedOrigin = origin;
+        }
+        if (!origin || allowedOrigins.has(normalizedOrigin)) {
           callback(null, true);
         } else {
-          callback(new Error('Not allowed by CORS'));
+          callback(null, false);
         }
       },
       credentials: true,
