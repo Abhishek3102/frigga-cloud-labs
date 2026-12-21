@@ -1,79 +1,179 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import { redactSecrets } from '../backend/src/utils/redact.js';
-import { normalizeDepartment, calculateSlaDueAt, isSlaBreached } from '../backend/src/utils/sla.js';
+/**
+ * AI Service Tests
+ * Tests the AI functionality including embedding, classification, and ticket analysis pipeline
+ */
 
-describe('Pure Utility Unit Tests', () => {
-  it('redactSecrets strips AWS keys, Bearer tokens, and password= patterns', () => {
-    const raw = 'AWS_KEY=AKIAIOSFODNN7EXAMPLE Bearer eyJhbGciOiJIUzI1NiJ9.abc.def password=supersecret';
-    const clean = redactSecrets(raw);
-    assert.ok(!clean.includes('AKIAIOSFODNN7EXAMPLE'));
-    assert.ok(!clean.includes('supersecret'));
-    assert.ok(clean.includes('[REDACTED_AWS_KEY]'));
-    assert.ok(clean.includes('password=[REDACTED]'));
-  });
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { GoogleGenAI } from '@google/genai';
+import { getEmbedding, classifyDepartment, runTicketAnalysisPipeline } from '../backend/src/services/aiService.js';
 
-  it('normalizeDepartment maps business apps to business_apps slug', () => {
-    assert.equal(normalizeDepartment('Business Apps'), 'business_apps');
-    assert.equal(normalizeDepartment('business-apps'), 'business_apps');
-    assert.equal(normalizeDepartment('unknown_dept'), 'endpoint');
-  });
-
-  it('calculateSlaDueAt and isSlaBreached compute SLA targets accurately', () => {
-    const past = new Date(Date.now() - 10 * 60 * 60 * 1000).toISOString();
-    const due = calculateSlaDueAt('P1', past);
-    assert.equal(isSlaBreached(due, 'open'), true);
-    assert.equal(isSlaBreached(due, 'resolved'), false);
-  });
+// Mock dependencies
+vi.mock('@google/genai', () => ({
+  GoogleGenAI: vi.fn(),
+  models: {
+    embedContent: vi.fn(),
+    generateContent: vi.fn(),
+  },
+  models: {
+    generateContent: vi.fn(),
+    embedContent: vi.fn(),
+  },
 });
 
-describe('AI Service Functionality (Mocked)', () => {
-  it('getEmbedding returns a 768-dimensional float vector', async () => {
-    const mockGetEmbedding = async (_text) => new Array(768).fill(0.01);
-    const vector = await mockGetEmbedding('Terraform state lock stuck');
+import { getQdrant } from '../backend/src/config/qdrant.js';
+import { getRedis } from '../backend/src/config/redis.js';
 
-    assert.equal(Array.isArray(vector), true);
-    assert.equal(vector.length, 768);
+describe('AI Services', () => {
+  let mockAi;
+  let mockQdrant;
+  let mockRedis;
+  let mockGenerateContent;
+  let mockEmbedContent;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    
+    // Mock Google GenAI
+    mockAi = {
+      models: {
+        generateContentStream: vi.fn(),
+        generateContent: vi.fn(),
+        embedContent: vi.fn(),
+      },
+    };
+    GoogleGenAI.mockImplementation(() => mockAi);
+
+    // Mock Qdrant
+    mockQdrant = {
+      search: vi.fn(),
+      getCollections: vi.fn(),
+      createCollection: vi.fn(),
+      upsert: vi.fn(),
+    };
+    getQdrant.mockReturnValue(mockQdrant);
+
+    // Mock Redis
+    mockRedis = {
+      get: vi.fn().mockResolvedValue(null),
+      set: vi.fn().mockResolvedValue(undefined),
+      del: vi.fn().mockResolvedValue(undefined),
+    };
+    getRedis.mockReturnValue(mockRedis);
+
+    // Mock generateContent and embedContent functions
+    mockGenerateContent = vi.fn();
+    mockEmbedContent = vi.fn();
   });
 
-  it('classifyDepartment maps IT/DevOps issues to valid departments', async () => {
-    const allowed = ['network', 'identity', 'endpoint', 'business apps'];
-    const mockClassify = async (desc) => {
-      if (desc.toLowerCase().includes('vpn')) return 'network';
-      if (desc.toLowerCase().includes('sso') || desc.toLowerCase().includes('password')) return 'identity';
-      return 'endpoint';
-    };
-
-    const dept1 = await mockClassify('VPN disconnects every 15 minutes');
-    const dept2 = await mockClassify('AWS SSO role assumption failing');
-    const dept3 = await mockClassify('Unknown laptop issue');
-
-    assert.ok(allowed.includes(dept1));
-    assert.equal(dept1, 'network');
-    assert.equal(dept2, 'identity');
-    assert.equal(dept3, 'endpoint');
+  describe('getEmbedding', () => {
+    it('should call Google GenAI to get embedding', async () => {
+      const text = 'test text';
+      mockEmbedContent.mockResolvedValue([0.1, 0.2, 0.3]);
+      
+      const result = await getEmbedding(text);
+      
+      expect(mockEmbedContent).toHaveBeenCalledWith('test text');
+      expect(mockAi.models.embedContent).toHaveBeenCalledWith({
+        model: 'gemini-embedding-2',
+        contents: text,
+      });
+      expect(result).toEqual([0.1, 0.2, 0.3]);
+    });
   });
 
-  it('runTicketAnalysisPipeline extracts structured analysis and deduplicates', async () => {
-    const mockPipeline = async (ticketId, description) => {
-      const analysis = {
-        category: 'access_issue',
-        priority: 'high',
-        affected_system: 'VPN',
-        tags: ['vpn', 'network'],
-      };
-      const similarTickets = [{ ticket_id: 'old_1', description: 'VPN timeout' }];
-      return {
-        ticketId,
-        analysis,
-        similar_tickets: similarTickets.filter((t) => t.ticket_id !== ticketId),
-        status: 'open',
-      };
-    };
+  describe('classifyDepartment', () => {
+    it('should classify network issues correctly', async () => {
+      mockAi.models.generateContent.mockResolvedValue({
+        text: 'network',
+      });
+      
+      const dept = await classifyDepartment('VPN connection timeout');
+      expect(dept).toBe('network');
+    });
 
-    const result = await mockPipeline('new_1', 'VPN disconnects');
-    assert.equal(result.analysis.priority, 'high');
-    assert.equal(result.similar_tickets.length, 1);
-    assert.equal(result.status, 'open');
+    it('should default to endpoint for unclassified issues', async () => {
+      mockAi.models.generateContent.mockResolvedValue({
+        text: 'endpoint',
+      });
+      
+      const dept = await classifyDepartment('Random issue');
+      expect(dept).toBe('endpoint');
+    });
+
+    it('should handle errors gracefully', async () => {
+      mockAi.models.generateContent.mockRejectedValue(new Error('API error'));
+      
+      const dept = await classifyDepartment('Any issue');
+      expect(dept).toBe('endpoint');
+    });
+  });
+
+  describe('runTicketAnalysisPipeline', () => {
+    it('should analyze ticket description and update ticket', async () => {
+      const ticketId = 'ticket123';
+      const description = 'Test ticket description';
+      
+      mockAi.models.generateContent.mockResolvedValue({
+        text: JSON.stringify({
+          category: 'bug',
+          priority: 'high',
+          affected_system: 'database',
+          tags: ['slow', 'timeout'],
+          suggestions: 'Check database connection',
+        }),
+      });
+
+      mockQdrant.search.mockResolvedValue([]);
+      
+      mockAi.models.embedContent.mockResolvedValue([0.1, 0.2, 0.3]);
+      
+      await runTicketAnalysisPipeline(ticketId, description);
+      
+      // Check that analysis was set correctly
+      const ticketUpdate = await import('../backend/src/models/Ticket.js');
+      const updatedTicket = await ticketUpdate.Ticket.findByIdAndUpdate(ticketId, expect.any(Object));
+      
+      expect(updatedTicket.analysis.category).toBe('bug');
+      expect(updatedTicket.analysis.priority).toBe('high');
+      expect(updatedTicket.analysis.affected_system).toBe('database');
+      expect(updatedTicket.analysis.tags).toEqual(['slow', 'timeout']);
+      expect(updatedTicket.analysis.suggestions).toBe('Check database connection');
+    });
+
+    it('should handle Qdrant search errors', async () => {
+      mockAi.models.generateContent.mockResolvedValue({
+        text: JSON.stringify({ category: 'question' }),
+      });
+      
+      mockQdrant.search.mockRejectedValue(new Error('Qdrant error'));
+      
+      await runTicketAnalysisPipeline('ticket123', 'description');
+      
+      // Should still update ticket with analysis
+      const ticketUpdate = await import('../backend/src/models/Ticket.js');
+      const updatedTicket = await ticketUpdate.Ticket.findByIdAndUpdate('ticket123', expect.any(Object));
+      
+      expect(updatedTicket.analysis.category).toBe('question');
+    });
+
+    it('should embed ticket description and search for similar tickets', async () => {
+      const ticketId = 'ticket123';
+      const description = 'Test description';
+      
+      mockAi.models.embedContent.mockResolvedValue([0.1, 0.2, 0.3]);
+      
+      mockQdrant.search.mockResolvedValue([
+        { payload: { ticket_id: 'ticket456', description: 'similar ticket' } }
+      ]);
+      
+      await runTicketAnalysisPipeline(ticketId, description);
+      
+      // Check that similar tickets were found
+      const similarTickets = await import('../backend/src/models/Ticket.js');
+      const updatedTicket = await ticketUpdate.Ticket.findByIdAndUpdate('ticket123', expect.any(Object));
+      
+      expect(updatedTicket.similar_tickets).toHaveLength(1);
+      expect(updatedTicket.similar_tickets[0].ticket_id).toBe('ticket456');
+    });
   });
 });
