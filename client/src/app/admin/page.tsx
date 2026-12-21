@@ -5,7 +5,16 @@ import Link from 'next/link';
 import Navbar from '@/components/Navbar';
 import { ArrowUpRight, Building2 } from 'lucide-react';
 
-async function getDepartments() {
+type DepartmentSummary = {
+  slug: string;
+  name: string;
+  workers: number;
+  resolved: number;
+  current: number;
+  total: number;
+};
+
+async function getDepartments(): Promise<DepartmentSummary[]> {
   const { getToken } = await auth();
   const token = await getToken();
   if (!token) return [];
@@ -13,7 +22,7 @@ async function getDepartments() {
     const res = await fetch(`${process.env.API_URL || 'http://localhost:8000'}/admin/departments`, {
       headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
     });
-    return res.ok ? res.json() : [];
+    return res.ok ? (await res.json()) as DepartmentSummary[] : [];
   } catch (error) {
     console.error('Could not load department analytics:', error);
     return [];

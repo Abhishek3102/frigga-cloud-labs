@@ -6,7 +6,11 @@ const isOnboardingRoute = createRouteMatcher(['/onboarding(.*)'])
 
 export default clerkMiddleware(async (auth, request) => {
   const { userId } = await auth()
-  if (!userId) return isPublicRoute(request) || request.nextUrl.pathname === '/' ? undefined : auth.protect()
+  if (!userId) {
+    if (isPublicRoute(request) || request.nextUrl.pathname === '/') return
+    await auth.protect()
+    return
+  }
   if (isPublicRoute(request) || isOnboardingRoute(request)) return undefined
 
   const clerk = await clerkClient()
