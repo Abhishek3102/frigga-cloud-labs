@@ -16,8 +16,13 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "AI Service Desk",
-  description: "AI-Powered Technical Service Desk",
+  title: "Frigga Cloud Labs",
+  description: "Frigga Cloud Labs AI-powered engineering support and service desk.",
+  icons: {
+    icon: [{ url: "/favicon.ico", sizes: "any" }, { url: "/logo.png", type: "image/png" }],
+    shortcut: "/favicon.ico",
+    apple: "/logo.png",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
