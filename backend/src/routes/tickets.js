@@ -7,7 +7,7 @@ import { verifyToken, requireAnyRole, requireRole, getClerkUser } from '../middl
 import { aiRateLimiter } from '../middleware/security.js';
 import { getRedis } from '../config/redis.js';
 import { env } from '../config/env.js';
-import { classifyDepartment, runTicketAnalysisPipeline, embedKbArticle } from '../services/aiService.js';
+import { classifyDepartment, runTicketAnalysisPipeline, updateTicketSearchText } from '../services/aiService.js';
 import { redactSecrets } from '../utils/redact.js';
 import { normalizeDepartment } from '../utils/sla.js';
 import { UserProfile } from '../models/UserProfile.js';
@@ -62,6 +62,7 @@ router.post('/', verifyToken, aiRateLimiter, async (req, res, next) => {
     const ticket = await Ticket.create({
       title: safeTitle,
       description: safeDesc,
+      embedding: `${safeTitle}\n${safeDesc}`,
       department,
       classification_confidence: confidence,
       needs_triage: needsTriage,
@@ -476,11 +477,10 @@ router.post('/:ticketId/resolve', verifyToken, requireRole('worker'), async (req
     );
 
     if (addToKb && resolutionNote) {
-      await embedKbArticle({
+      await updateTicketSearchText({
+        ticketId,
         title: updated.title || 'Resolved Issue',
         content: `Problem: ${updated.description}\nResolution: ${resolutionNote}`,
-        source: 'ticket',
-        approved: false,
       }).catch(() => {});
     }
 

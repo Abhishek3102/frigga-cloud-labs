@@ -21,13 +21,10 @@ const envSchema = z.object({
   GEMINI_API_KEY: z.string().min(1, 'GEMINI_API_KEY is required'),
   GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
 
-  // Qdrant
-  QDRANT_URL: z.string().optional().default(''),
-  QDRANT_API_KEY: z.string().optional().default(''),
-
   // MongoDB
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
   MONGODB_DB_NAME: z.string().default('service_desk'),
+  MONGODB_VECTOR_INDEX: z.string().default('autoembed_index'),
 
   // Upstash Redis
   UPSTASH_REDIS_REST_URL: z.string().optional().default(''),

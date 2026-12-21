@@ -27,6 +27,8 @@ const ticketSchema = new mongoose.Schema(
     title: { type: String, trim: true, maxlength: 200 },
     description: { type: String, trim: true, maxlength: 5000 },
     issue: { type: String, trim: true, maxlength: 5000 },
+    // Atlas Vector Search autoEmbed indexes this text field; no external vector store is used.
+    embedding: { type: String, trim: true, maxlength: 12000, index: false },
     department: {
       type: String,
       enum: DEPARTMENT_SLUGS,

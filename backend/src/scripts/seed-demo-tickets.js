@@ -143,6 +143,7 @@ async function seedAccountTickets(account, clerkUser) {
       seed_tag: tag,
       title: baseTitle,
       description,
+      embedding: `${baseTitle}\n${description}`,
       department,
       severity: index === 0 ? 'P2' : 'P3',
       status: jira.status,

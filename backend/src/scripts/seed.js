@@ -94,6 +94,7 @@ async function seed() {
       return {
         title: summary,
         description: desc,
+        embedding: `${summary}\n${desc}`,
         department: dept,
         severity: ['P1', 'P2', 'P3', 'P4'].includes(priority) ? priority : 'P3',
         sla_due_at: calculateSlaDueAt(priority),

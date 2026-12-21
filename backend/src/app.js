@@ -5,7 +5,6 @@ import mongoose from 'mongoose';
 import { applySecurityMiddleware } from './middleware/security.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
 import { getRedis } from './config/redis.js';
-import { getQdrant } from './config/qdrant.js';
 import { env } from './config/env.js';
 import ticketsRouter from './routes/tickets.js';
 import chatRouter from './routes/chat.js';
@@ -51,7 +50,6 @@ app.get('/health', async (_req, res) => {
       redisOk = false;
     }
   }
-  const qdrantOk = Boolean(getQdrant());
   const geminiOk = Boolean(env.GEMINI_API_KEY);
 
   res.status(mongoOk ? 200 : 503).json({
@@ -59,7 +57,7 @@ app.get('/health', async (_req, res) => {
     services: {
       mongodb: mongoOk ? 'connected' : 'disconnected',
       redis: redis ? (redisOk ? 'connected' : 'error') : 'not_configured',
-      qdrant: qdrantOk ? 'configured' : 'not_configured',
+      mongodb_vector_index: env.MONGODB_VECTOR_INDEX,
       gemini: geminiOk ? 'configured' : 'missing',
     },
   });

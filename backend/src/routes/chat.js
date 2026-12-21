@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { verifyToken } from '../middleware/auth.js';
 import { aiRateLimiter } from '../middleware/security.js';
 import { getRedis } from '../config/redis.js';
-import { getQdrant } from '../config/qdrant.js';
-import { getEmbedding, classifyDepartment, generateChatRagResponse } from '../services/aiService.js';
+import { env } from '../config/env.js';
+import { classifyDepartment, generateChatRagResponse } from '../services/aiService.js';
 import { Ticket } from '../models/Ticket.js';
 import { ChatFeedback } from '../models/ChatFeedback.js';
+import { ChatQuota } from '../models/ChatQuota.js';
 import { redactSecrets } from '../utils/redact.js';
 
 const router = Router();
@@ -45,6 +46,55 @@ async function appendChatMessage(userId, role, content) {
   }
 }
 
+async function reserveChatQuery(userId) {
+  const now = new Date();
+  const dayKey = now.toISOString().slice(0, 10);
+  const quotaId = `${userId}:${dayKey}`;
+  let quota;
+  try {
+    quota = await ChatQuota.findOneAndUpdate(
+      { _id: quotaId },
+      { $setOnInsert: { user_id: userId, day_key: dayKey, count: 0 } },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    );
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    quota = await ChatQuota.findById(quotaId);
+  }
+  const cutoff = new Date(now.getTime() - 20_000);
+  const reserved = await ChatQuota.findOneAndUpdate(
+    { _id: quota._id, count: { $lt: 4 }, $or: [
+      { last_query_at: { $exists: false } },
+      { last_query_at: { $lte: cutoff } },
+    ] },
+    { $inc: { count: 1 }, $set: { last_query_at: now } },
+    { new: true },
+  );
+  if (reserved) return { allowed: true, remaining: Math.max(0, 4 - reserved.count) };
+  const current = await ChatQuota.findById(quota._id).lean();
+  if (current.count >= 4) {
+    const nextDay = new Date(`${dayKey}T00:00:00.000Z`);
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+    return { allowed: false, code: 'CHAT_DAILY_LIMIT', retryAfter: Math.max(1, Math.ceil((nextDay.getTime() - now.getTime()) / 1000)) };
+  }
+  const retryAfter = Math.max(1, Math.ceil((new Date(current.last_query_at).getTime() + 20_000 - now.getTime()) / 1000));
+  return { allowed: false, code: 'CHAT_COOLDOWN', retryAfter };
+}
+
+router.get('/quota', verifyToken, async (req, res, next) => {
+  try {
+    const now = new Date();
+    const dayKey = now.toISOString().slice(0, 10);
+    const quota = await ChatQuota.findOne({ user_id: req.userId, day_key: dayKey }).lean();
+    const cooldown = quota?.last_query_at
+      ? Math.max(0, Math.ceil((new Date(quota.last_query_at).getTime() + 20_000 - now.getTime()) / 1000))
+      : 0;
+    return res.json({ remaining: Math.max(0, 4 - (quota?.count || 0)), cooldown_seconds: cooldown });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post('/', verifyToken, aiRateLimiter, async (req, res, next) => {
   try {
     const parsed = chatSchema.safeParse(req.body);
@@ -57,6 +107,16 @@ router.post('/', verifyToken, aiRateLimiter, async (req, res, next) => {
 
     const msg = redactSecrets(parsed.data.message);
     const cleanMsg = msg.toLowerCase().trim().replace(/\?/g, '');
+
+    const quota = await reserveChatQuery(req.userId);
+    if (!quota.allowed) {
+      res.setHeader('Retry-After', String(quota.retryAfter));
+      return res.status(429).json({
+        error: quota.code === 'CHAT_DAILY_LIMIT' ? 'You have used all 4 chat queries for today.' : `Please wait ${quota.retryAfter} seconds before asking another question.`,
+        code: quota.code,
+        retry_after_seconds: quota.retryAfter,
+      });
+    }
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -71,18 +131,32 @@ router.post('/', verifyToken, aiRateLimiter, async (req, res, next) => {
     }
 
     let hits = [];
-    const qdrant = getQdrant();
-    if (qdrant) {
-      try {
-        const vector = await getEmbedding(msg);
-        hits = await qdrant.search('kb_embeddings', {
-          vector,
-          limit: 4,
-          score_threshold: 0.7,
-        });
-      } catch (qErr) {
-        console.warn('Qdrant KB search warning:', qErr.message);
-      }
+    try {
+      hits = await Ticket.aggregate([
+        { $vectorSearch: {
+          index: env.MONGODB_VECTOR_INDEX,
+          path: 'embedding',
+          query: { text: msg },
+          numCandidates: 60,
+          limit: 24,
+        } },
+        { $match: { status: 'resolved', $or: [
+          { resolution_note: { $type: 'string', $ne: '' } },
+          { suggestions: { $type: 'string', $ne: '' } },
+        ] } },
+        { $set: { vector_score: { $meta: 'vectorSearchScore' } } },
+        { $match: { vector_score: { $gte: 0.65 } } },
+        { $limit: 4 },
+        { $project: { title: 1, department: 1, resolution_note: 1, suggestions: 1, score: '$vector_score', _id: 0 } },
+        { $set: { page_content: { $concat: [
+          'Issue: ', { $ifNull: ['$title', 'Support request'] },
+          '\nDepartment: ', { $ifNull: ['$department', ''] },
+          '\nResolution: ', { $ifNull: ['$resolution_note', ''] },
+          '\nTroubleshooting: ', { $ifNull: ['$suggestions', ''] },
+        ] } } },
+      ]);
+    } catch (searchError) {
+      console.warn('MongoDB knowledge vector search warning:', searchError.message);
     }
 
     // If no chunk passes 0.7, skip LLM and escalate directly
@@ -92,6 +166,7 @@ router.post('/', verifyToken, aiRateLimiter, async (req, res, next) => {
         user_id: req.userId,
         issue: msg,
         description: msg,
+        embedding: msg,
         department: cls.department,
         classification_confidence: cls.confidence,
         needs_triage: cls.needs_triage,
@@ -105,11 +180,11 @@ router.post('/', verifyToken, aiRateLimiter, async (req, res, next) => {
     }
 
     const context = hits
-      .map((h) => h.payload?.page_content || h.payload?.text || '')
+      .map((h) => h.page_content || '')
       .filter(Boolean)
       .join('\n\n');
     const sourceTitles = hits.map((h) => ({
-      title: h.payload?.title || 'KB Article',
+      title: h.title || 'Resolved support ticket',
       score: Number((h.score || 0).toFixed(2)),
     }));
 
@@ -126,6 +201,7 @@ router.post('/', verifyToken, aiRateLimiter, async (req, res, next) => {
         user_id: req.userId,
         issue: msg,
         description: msg,
+        embedding: msg,
         department: cls.department,
         classification_confidence: cls.confidence,
         needs_triage: cls.needs_triage,

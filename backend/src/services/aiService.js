@@ -1,8 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
-import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { env } from '../config/env.js';
-import { getQdrant } from '../config/qdrant.js';
 import { Ticket } from '../models/Ticket.js';
 import { redactSecrets } from '../utils/redact.js';
 import { calculateSlaDueAt, normalizeDepartment } from '../utils/sla.js';
@@ -30,14 +28,6 @@ const analysisSchema = z.object({
   tags: z.array(z.string()).default([]),
   suggestions: z.string().default(''),
 });
-
-export async function getEmbedding(text) {
-  const result = await ai.models.embedContent({
-    model: 'gemini-embedding-2',
-    contents: redactSecrets(text),
-  });
-  return result.embeddings[0].values;
-}
 
 export async function classifyDepartment(description) {
   const safeDesc = redactSecrets(description);
@@ -117,46 +107,33 @@ export async function runTicketAnalysisPipeline(ticketId, description) {
     const parsed = analysisSchema.safeParse(JSON.parse(response.text || '{}'));
     const data = parsed.success ? parsed.data : analysisSchema.parse({});
 
-    let similarTickets = [];
-    const qdrant = getQdrant();
-    if (qdrant) {
-      try {
-        const vector = await getEmbedding(`${safeDesc} [Tags: ${data.tags.join(', ')}]`);
-        await qdrant.upsert('ticket_embeddings', {
-          points: [
-            {
-              id: randomUUID(),
-              vector,
-              payload: {
-                ticket_id: ticketId,
-                description: safeDesc,
-                category: data.category,
-                priority: data.priority,
-                severity: data.severity,
-              },
-            },
-          ],
-        });
-
-        const searchResult = await qdrant.search('ticket_embeddings', {
-          vector,
-          limit: 3,
-          score_threshold: 0.88,
-        });
-
-        similarTickets = searchResult
-          .filter((hit) => hit.payload?.ticket_id !== ticketId)
-          .map((hit) => hit.payload);
-      } catch (qErr) {
-        console.warn('Qdrant ticket embedding warning:', qErr.message);
-      }
-    }
-
     const ticket = await Ticket.findById(ticketId);
+    if (!ticket) return;
     const slaDueAt = calculateSlaDueAt(data.severity, ticket?.created_at || new Date());
+    let similarTickets = [];
+    try {
+      const matches = await Ticket.aggregate([
+        { $vectorSearch: {
+          index: env.MONGODB_VECTOR_INDEX,
+          path: 'embedding',
+          query: { text: `${safeDesc} [Tags: ${data.tags.join(', ')}]` },
+          numCandidates: 40,
+          limit: 12,
+        } },
+        { $match: { _id: { $ne: ticket._id } } },
+        { $set: { vector_score: { $meta: 'vectorSearchScore' } } },
+        { $match: { vector_score: { $gte: 0.65 } } },
+        { $limit: 3 },
+        { $project: { _id: 0, ticket_id: { $toString: '$_id' }, title: 1, description: 1, department: 1, severity: 1, analysis: 1, score: '$vector_score' } },
+      ]);
+      similarTickets = matches;
+    } catch (searchError) {
+      console.warn('MongoDB ticket vector search warning:', searchError.message);
+    }
 
     await Ticket.findByIdAndUpdate(ticketId, {
       $set: {
+        embedding: `${ticket?.title || ''}\n${safeDesc}\n${data.suggestions}`.trim(),
         analysis: {
           category: data.category,
           priority: data.priority,
@@ -186,18 +163,11 @@ export async function runTicketAnalysisPipeline(ticketId, description) {
   }
 }
 
-export async function embedKbArticle({ title, content, source = 'ticket', approved = false }) {
-  const qdrant = getQdrant();
-  if (!qdrant) return false;
-  const vector = await getEmbedding(`${title}\n${content}`);
-  await qdrant.upsert('kb_embeddings', {
-    points: [
-      {
-        id: randomUUID(),
-        vector,
-        payload: { title, page_content: content, source, approved },
-      },
-    ],
-  });
+export async function updateTicketSearchText({ ticketId, title, content }) {
+  if (!ticketId) return false;
+  const ticket = await Ticket.findById(ticketId);
+  if (!ticket) return false;
+  ticket.embedding = `${title}\n${ticket.description || ticket.issue || ''}\n${content}`.trim();
+  await ticket.save();
   return true;
 }

@@ -5,11 +5,11 @@ This guide describes the current implementation in this repository. It focuses o
 ## What runs where
 
 - **`client/`** is the Next.js site. It renders the public landing page, sign-in and onboarding, dashboards, ticket forms, ticket previews, and admin views.
-- **`backend/`** is an Express API. It verifies Clerk bearer tokens, checks profiles and roles, applies ticket rules, calls AI/Jira services, and reads or writes MongoDB, Redis, and Qdrant.
+- **`backend/`** is an Express API. It verifies Clerk bearer tokens, checks profiles and roles, applies ticket rules, calls AI/Jira services, and reads or writes MongoDB and Redis.
 - **Clerk** signs users in and supplies the authenticated identity and public role metadata. The browser does not send a user ID to decide who owns a ticket; the API gets that ID from the verified token.
 - **MongoDB** is the durable store for user profiles, tickets, ticket history/comments, and chat feedback.
 - **Gemini** classifies submitted requests and creates ticket analysis and answer text.
-- **Qdrant** stores/searches vector embeddings for the knowledge base and previous tickets. Qdrant is optional in the current backend: if it is not configured, vector search is skipped.
+- **MongoDB Atlas Vector Search** searches the `tickets.embedding` text field through the Atlas `autoembed_index`. Atlas Automated Embedding creates the document and query embeddings. The old Qdrant runtime path is commented out and is not used.
 - **Upstash Redis** is used for short lived chat history and a short lived cache of a signed in user's ticket list. It is optional in the current backend.
 - **Jira** is connected through the configured Jira REST API and an inbound webhook. Details about the current direction of synchronization are below.
 
@@ -31,7 +31,7 @@ npm run dev
 
 The site defaults to `http://localhost:3000`; the API defaults to port `8000`. The backend loads `backend/.env`. The client needs its own local Next.js environment file for Clerk and the public API origin. Keep actual credentials in environment files or the hosting provider's secret settings. Do not put secrets in this guide or in client `NEXT_PUBLIC_*` variables.
 
-For a production build of the site, run `npm run build` from `client/`. For the backend, `npm start` runs `backend/src/server.js`; the API connects to MongoDB and initializes Qdrant before it starts accepting traffic.
+For a production build of the site, run `npm run build` from `client/`. For the backend, `npm start` runs `backend/src/server.js`; the API connects to MongoDB before it starts accepting traffic. The old Qdrant initialization import and call are commented out.
 
 ## Sign in, roles, and onboarding
 
@@ -50,7 +50,7 @@ The four department slugs used by the app are `network`, `identity`, `endpoint`,
 2. The API validates and redacts the supplied text. If a department is not supplied, Gemini classifies it into one of the four supported departments and returns a confidence score. Low confidence marks the ticket for triage.
 3. The API creates a MongoDB ticket with `pending_analysis` status and a history entry. It returns the new MongoDB ID to the site.
 4. In the background, Gemini extracts category, priority, severity, affected system, tags, and suggested troubleshooting steps.
-5. When Qdrant is configured, the backend embeds the ticket, stores it in the `ticket_embeddings` collection, and searches for similar tickets. It calculates an SLA due time and stores the analysis and suggestions on the MongoDB ticket.
+5. The ticket's `embedding` field stores searchable text (title, description, and later AI suggestions/resolution). Atlas indexes that field and produces embeddings automatically. The backend uses MongoDB `$vectorSearch` to retrieve similar tickets. It calculates an SLA due time and stores the analysis and suggestions on the ticket.
 6. On success, the ticket becomes `open` (shown in the UI as **Received**). The user's ticket list can be cached briefly in Redis; creating a ticket invalidates that cache.
 7. A periodic backend sweeper retries tickets stuck in analysis and flags SLA breaches. It can post an SLA alert to Slack when `SLACK_WEBHOOK_URL` is configured.
 
@@ -80,11 +80,12 @@ The API's ticket detail route checks access: admins may view any ticket, a worke
 
 ## Chat assistant behavior
 
-The chat UI posts each user message to `POST /chat`. The API redacts secrets and first handles a few exact basic greetings/FAQ prompts. For other messages, it embeds the message and searches Qdrant's `kb_embeddings` collection when Qdrant is configured.
+The chat UI posts each user message to `POST /chat`. The API redacts secrets and first handles a few exact basic greetings/FAQ prompts. For other messages, it searches the MongoDB tickets collection with Atlas Vector Search using the `embedding` field and the index named by `MONGODB_VECTOR_INDEX` (default `autoembed_index`).
 
-- If matching knowledge is found above the configured similarity threshold, Gemini drafts an answer using those retrieved passages. Source titles and scores are included in the answer.
-- If there are no matching passages, or Gemini says the evidence is insufficient, the API classifies the issue and creates a ticket for the appropriate department.
+- The search retrieves resolved tickets with resolution notes or AI troubleshooting suggestions. Gemini drafts an answer from that resolution context.
+- If no resolved ticket matches, or Gemini says the evidence is insufficient, the API classifies the issue and creates a ticket for the appropriate department.
 - Redis, when configured, stores only the latest 20 chat messages per user with a 30 minute expiry.
+- Each authenticated user's quota is stored in MongoDB: four chat requests per UTC day, with at least 20 seconds between requests. The limit includes the simple greeting/FAQ responses. The API rejects extra requests with HTTP 429 and a retry time; the site displays the remaining count and countdown.
 - `POST /chat/feedback` stores a rating and resolution/escalation flags in MongoDB for later admin analytics.
 
 The direct chat escalation path currently creates an `open` ticket but does not run the same full ticket analysis pipeline as `POST /tickets`. It also does not automatically create a Jira issue. This is a code-path difference, not a visual distinction.
@@ -112,7 +113,8 @@ Use the variable names in the provider dashboard, with real values kept private:
 - Clerk backend verification/profile updates: `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`.
 - Gemini: `GEMINI_API_KEY`, optional `GEMINI_MODEL`.
 - Jira: `JIRA_DOMAIN`, `JIRA_USER_EMAIL`, `JIRA_API_TOKEN`, `JIRA_PROJECT_KEY`, and production-required `JIRA_WEBHOOK_SECRET`.
-- Optional integrations: `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `QDRANT_URL`, `QDRANT_API_KEY`, `SLACK_WEBHOOK_URL`, `ALERTS_WEBHOOK_SECRET`.
+- Optional integrations: `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `SLACK_WEBHOOK_URL`, `ALERTS_WEBHOOK_SECRET`.
+- MongoDB Vector Search: `MONGODB_VECTOR_INDEX` (defaults to `autoembed_index`). Atlas must have an auto-embedding Vector Search index on `service_desk.tickets.embedding` so queries can use `{ query: { text: ... } }`.
 - Client: Clerk public key/URL variables used by the app and `NEXT_PUBLIC_API_URL` set to the backend origin that the browser can reach. Server-rendered client pages use `API_URL` for backend-to-backend fetches.
 
 The backend exits at startup in production when `JIRA_WEBHOOK_SECRET` is missing. Never paste secret values into issue reports, screenshots, or this file.
@@ -129,8 +131,18 @@ The backend exits at startup in production when `JIRA_WEBHOOK_SECRET` is missing
 | `GET /tickets/:ticketId` | Authorized ticket details for the preview |
 | `PATCH /tickets/:ticketId/status` | Worker-only status/assignment transition |
 | `POST /tickets/:ticketId/accept`, `/resolve` | Existing worker accept/resolve actions |
-| `POST /chat`, `POST /chat/feedback` | Assistant response/escalation and feedback |
+| `POST /chat`, `GET /chat/quota`, `POST /chat/feedback` | Assistant response/escalation, per-user quota and feedback |
 | `GET /admin/departments`, `/admin/departments/:dept/workers` | Admin overview and worker leaderboard data |
 | `POST /webhooks/jira`, `/webhooks/alerts` | Jira status events and monitoring alerts |
 
 The Express app mounts these directly at the backend origin (for example, `/tickets`), not under an `/api` prefix.
+
+## Existing ticket records and the Atlas index
+
+New tickets, chat escalations, monitoring alerts, CSV seed records, and demo tickets populate the `embedding` text field. To backfill older ticket records once, run this from `backend/`:
+
+```powershell
+npm run backfill:vector-search
+```
+
+It fills only records whose `embedding` field is missing or empty. Atlas refreshes its auto-embedding index asynchronously after those MongoDB writes. Wait for the index's indexed-document count to catch up before judging search results.

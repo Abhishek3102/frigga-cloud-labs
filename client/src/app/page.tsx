@@ -51,7 +51,7 @@ const capabilities = [
     title: "Service foundation",
     eyebrow: "Built for operations",
     color: "from-emerald-400/20 to-teal-500/5 text-emerald-200",
-    points: ["MongoDB ticket records", "Redis response caching", "Qdrant vector search"],
+    points: ["MongoDB ticket records", "Atlas Vector Search", "Redis response caching"],
   },
   {
     icon: BarChart3,
@@ -226,7 +226,7 @@ export default async function Home() {
               <span className="inline-flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-500/15 text-blue-200"><GitBranch size={15} /></span>Jira</span>
               <span className="inline-flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-lg bg-cyan-500/10 text-cyan-200"><Sparkles size={15} /></span>Gemini AI</span>
               <span className="inline-flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-200"><Database size={15} /></span>MongoDB</span>
-              <span className="inline-flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-500/10 text-red-200"><Layers3 size={15} /></span>Qdrant</span>
+              <span className="inline-flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-200"><Layers3 size={15} /></span>Atlas Vector Search</span>
               <span className="inline-flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-500/10 text-violet-200"><Zap size={15} /></span>Upstash Redis</span>
             </div>
           </Reveal>

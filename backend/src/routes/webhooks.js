@@ -83,6 +83,7 @@ router.post('/alerts', async (req, res, next) => {
     const ticket = await Ticket.create({
       title: safeTitle,
       description: safeDesc,
+      embedding: `${safeTitle}\n${safeDesc}`,
       department: cls.department,
       classification_confidence: cls.confidence,
       needs_triage: cls.needs_triage,

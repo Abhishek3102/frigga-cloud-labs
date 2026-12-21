@@ -10,6 +10,7 @@
     "seed": "node src/scripts/seed.js",
     "seed:clerk": "node src/scripts/seed-clerk-users.js",
     "seed:demo-tickets": "node src/scripts/seed-demo-tickets.js",
+    "backfill:vector-search": "node src/scripts/backfill-mongodb-embeddings.js",
     "test": "node --test ../test/*.js"
   },
   "keywords": [],
