@@ -142,7 +142,13 @@ router.get('/worker/summary', verifyToken, requireRole('worker'), async (req, re
     if (!profile || profile.role !== 'worker') return res.status(403).json({ error: 'Worker profile required' });
     const [resolved, active] = await Promise.all([
       Ticket.find({ assignee_id: req.userId, status: 'resolved' }).select('resolved_at created_at').lean(),
-      Ticket.find({ assignee_id: req.userId, status: { $in: ['open', 'in_progress', 'pending_analysis'] } })
+      Ticket.find({
+        department: profile.department,
+        $or: [
+          { status: 'open' },
+          { assignee_id: req.userId, status: { $in: ['in_progress', 'pending_analysis'] } },
+        ],
+      })
         .sort({ created_at: -1 }).limit(100),
     ]);
     const now = new Date();
@@ -204,6 +210,79 @@ router.get('/:ticketId', verifyToken, async (req, res, next) => {
     if (!await canViewTicket(req.userId, ticket)) return res.status(403).json({ error: 'Ticket access denied' });
 
     return res.json(ticket.toJSON());
+  } catch (error) {
+    next(error);
+  }
+});
+
+// PATCH /tickets/:ticketId/status - department workers can claim, resolve, or reopen their tickets.
+router.patch('/:ticketId/status', verifyToken, requireRole('worker'), async (req, res, next) => {
+  try {
+    const { ticketId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(ticketId)) {
+      return res.status(400).json({ error: 'Invalid ticket ID' });
+    }
+
+    const requestedStatus = z.enum(['open', 'in_progress', 'resolved']).safeParse(req.body?.status);
+    if (!requestedStatus.success) {
+      return res.status(400).json({ error: 'Status must be open, in_progress, or resolved' });
+    }
+
+    const profile = await UserProfile.findOne({ user_id: req.userId }).select('role department');
+    if (!profile || profile.role !== 'worker') {
+      return res.status(403).json({ error: 'Worker profile required' });
+    }
+
+    const ticket = await Ticket.findById(ticketId);
+    if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
+    if (ticket.department !== profile.department) {
+      return res.status(403).json({ error: 'Ticket is outside your department' });
+    }
+
+    const nextStatus = requestedStatus.data;
+    const now = new Date().toISOString();
+    const update = { $set: { status: nextStatus }, $push: { history: {
+      actor_id: req.userId,
+      action: nextStatus === 'resolved' ? 'resolved' : nextStatus === 'in_progress' ? 'accepted' : 'reopened',
+      details: `Status changed from ${ticket.status} to ${nextStatus}`,
+      timestamp: now,
+    } } };
+
+    if (nextStatus === 'in_progress') {
+      if (ticket.status !== 'open' || (ticket.assignee_id && ticket.assignee_id !== req.userId)) {
+        return res.status(409).json({ error: 'This ticket is no longer available to claim' });
+      }
+      update.$set.assignee_id = req.userId;
+      update.$set.first_responded_at = ticket.first_responded_at || now;
+      try {
+        const user = await getClerkUser(req.userId);
+        const email = user?.email_addresses?.find((entry) => entry.id === user.primary_email_address_id)?.email_address;
+        if (email) update.$set.assignee_email = email;
+      } catch (error) {
+        console.warn('Could not load worker email for ticket assignment:', error.message);
+      }
+    } else if (nextStatus === 'resolved') {
+      if (ticket.status !== 'in_progress' || ticket.assignee_id !== req.userId) {
+        return res.status(409).json({ error: 'Claim this ticket before marking it done' });
+      }
+      update.$set.resolved_at = now;
+    } else {
+      if (!['in_progress', 'resolved'].includes(ticket.status) || ticket.assignee_id !== req.userId) {
+        return res.status(409).json({ error: 'Only the assigned worker can return this ticket to received' });
+      }
+      update.$set.resolved_at = null;
+      update.$unset = { assignee_id: 1, assignee_email: 1 };
+    }
+
+    const updated = await Ticket.findOneAndUpdate(
+      { _id: ticketId, department: profile.department, status: ticket.status },
+      update,
+      { new: true },
+    );
+    if (!updated) return res.status(409).json({ error: 'Ticket changed while you were updating it. Refresh and try again.' });
+    const redis = getRedis();
+    if (redis) await redis.del(`tickets:${updated.user_id}`).catch(() => {});
+    return res.json(updated.toJSON());
   } catch (error) {
     next(error);
   }

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Ticket as TicketIcon } from "lucide-react";
 import Navbar from "@/components/Navbar";
+import TicketCard from "@/components/TicketCard";
 
 async function getDepartmentTickets(dept: string) {
   const { getToken } = await auth();
@@ -114,34 +115,7 @@ export default async function AdminDepartmentPage({ params }: { params: Promise<
               ) : (
                 <div className="grid gap-4">
                   {unresolvedTickets.map((ticket: any) => (
-                    <Link
-                      href={`/dashboard/tickets/${ticket.id || ticket._id}`}
-                      key={ticket.id || ticket._id}
-                      className="app-panel app-panel-hover group block rounded-2xl p-5"
-                    >
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <h3 className="text-xl font-semibold text-white group-hover:text-blue-400 transition-colors">
-                            {ticket.title || ticket.issue}
-                          </h3>
-                          <p className="text-sm text-gray-400 mt-2 line-clamp-2 max-w-2xl">
-                            {ticket.description || "No description provided."}
-                          </p>
-                          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
-                            {ticket.assignee_email && <span>Assigned to {ticket.assignee_email}</span>}
-                            {ticket.jira_issue_key && <span className="text-cyan-200">Jira {ticket.jira_issue_key}</span>}
-                          </div>
-                        </div>
-                        <div className="flex flex-col items-end gap-2">
-                          <span className={`px-3 py-1 rounded-full text-xs font-medium ${
-                            ticket.status === 'open' ? 'bg-blue-500/20 text-blue-300' :
-                            'bg-yellow-500/20 text-yellow-300'
-                          }`}>
-                            {(ticket.status || 'Open').toUpperCase()}
-                          </span>
-                        </div>
-                      </div>
-                    </Link>
+                    <TicketCard ticket={ticket} role="admin" key={ticket.id || ticket._id} />
                   ))}
                 </div>
               )}
@@ -154,27 +128,7 @@ export default async function AdminDepartmentPage({ params }: { params: Promise<
               ) : (
                 <div className="grid gap-4">
                   {resolvedTickets.map((ticket: any) => (
-                    <Link
-                      href={`/dashboard/tickets/${ticket.id || ticket._id}`}
-                      key={ticket.id || ticket._id}
-                      className="app-panel app-panel-hover group block rounded-2xl p-5 opacity-75"
-                    >
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <h3 className="text-xl font-semibold text-white group-hover:text-emerald-400 transition-colors">
-                            {ticket.title || ticket.issue}
-                          </h3>
-                          <p className="text-sm text-gray-400 mt-2 line-clamp-2 max-w-2xl">
-                            {ticket.description || "No description provided."}
-                          </p>
-                        </div>
-                        <div className="flex flex-col items-end gap-2">
-                          <span className="px-3 py-1 rounded-full text-xs font-medium bg-emerald-500/20 text-emerald-300">
-                            RESOLVED
-                          </span>
-                        </div>
-                      </div>
-                    </Link>
+                    <TicketCard ticket={ticket} role="admin" className="opacity-75" key={ticket.id || ticket._id} />
                   ))}
                 </div>
               )}

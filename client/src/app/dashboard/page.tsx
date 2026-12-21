@@ -2,6 +2,7 @@ import { auth, currentUser } from "@clerk/nextjs/server";
 import Link from "next/link";
 import { ArrowUpRight, Check, Layers3, PlusCircle, Ticket as TicketIcon } from "lucide-react";
 import { redirect } from "next/navigation";
+import TicketCard from "@/components/TicketCard";
 
 async function getTickets() {
   const { getToken } = await auth();
@@ -138,32 +139,7 @@ export default async function DashboardPage() {
           {activeTickets.map((ticket: any) => {
             const ticketId = ticket.id || ticket._id;
             return (
-              <Link 
-                href={`/dashboard/tickets/${ticketId}`} 
-                key={ticketId}
-                className="app-panel app-panel-hover group relative block rounded-2xl p-5 sm:p-6"
-              >
-                {ticket.department && (
-                  <div className="absolute top-4 right-4 bg-white/10 text-white text-[10px] font-bold px-2 py-1 rounded uppercase tracking-wider">
-                    {ticket.department}
-                  </div>
-                )}
-                {ticket.created_at && (
-                  <div className="absolute bottom-4 right-4 text-xs text-gray-500">
-                    {new Date(ticket.created_at).toLocaleString()}
-                  </div>
-                )}
-                <div className="flex justify-between items-start">
-                  <div className="flex-1 pr-16 pb-4">
-                    <h3 className="font-semibold text-lg transition-colors group-hover:text-indigo-200">
-                      {ticket.title}
-                    </h3>
-                    <p className="mt-2 line-clamp-2 text-sm leading-6 text-gray-400">
-                      {ticket.description}
-                    </p>
-                  </div>
-                </div>
-              </Link>
+              <TicketCard ticket={ticket} role={isWorker ? "worker" : "user"} key={ticketId} />
             );
           })}
         </div>
