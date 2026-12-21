@@ -138,19 +138,22 @@ export default async function Home() {
           </Reveal>
           <div className="mb-12 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              { icon: Headphones, value: "4", label: "Support departments", tint: "text-cyan-200", track: "from-cyan-400/15" },
-              { icon: Search, value: "2", label: "Search pipelines", tint: "text-violet-200", track: "from-violet-400/15" },
-              { icon: BrainCircuit, value: "3", label: "AI processing stages", tint: "text-emerald-200", track: "from-emerald-400/15" },
-              { icon: GitBranch, value: "Jira", label: "Bidirectional sync", tint: "text-blue-200", track: "from-blue-400/15" },
-            ].map(({ icon: Icon, value, label, tint, track }, index) => (
+              { image: "/images/departments.jpg", alt: "Support specialist wearing a headset at a computer", value: "4", label: "Support departments", tint: "text-cyan-200", track: "from-cyan-400/15" },
+              { image: "/images/search-pipelines.jpg", alt: "Abstract network of connected data and screens", value: "2", label: "Search pipelines", tint: "text-violet-200", track: "from-violet-400/15" },
+              { image: "/images/ai-stages.jpg", alt: "Developer workspace with code displayed across screens", value: "3", label: "AI processing stages", tint: "text-emerald-200", track: "from-emerald-400/15" },
+              { image: "/images/jira-sync.jpg", alt: "Colleagues collaborating around a laptop", value: "Jira", label: "Bidirectional sync", tint: "text-blue-200", track: "from-blue-400/15" },
+            ].map(({ image, alt, value, label, tint, track }, index) => (
               <Reveal key={label} delay={index * 80}>
-                <div className={`group relative h-full overflow-hidden rounded-2xl border border-white/[0.09] bg-gradient-to-br ${track} to-[#11151e] p-5 transition duration-300 hover:-translate-y-1 hover:border-white/20 hover:shadow-[0_20px_60px_rgba(10,20,50,0.25)] sm:p-6`}>
-                  <div className="mb-7 flex items-center justify-between">
-                    <span className={`flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-black/20 ${tint}`}><Icon size={19} /></span>
-                    <ArrowUpRight size={17} className="text-white/25 transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-white/70" />
+                <div className={`group relative h-full overflow-hidden rounded-2xl border border-white/[0.09] bg-gradient-to-br ${track} to-[#11151e] p-3 transition duration-300 hover:-translate-y-1 hover:border-white/20 hover:shadow-[0_20px_60px_rgba(10,20,50,0.25)] sm:p-3.5`}>
+                  <div className="relative mb-4 h-36 overflow-hidden rounded-xl border border-white/[0.08] sm:h-40">
+                    <img src={image} alt={alt} loading="lazy" className="h-full w-full object-cover transition duration-700 group-hover:scale-105" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#080b12]/75 via-[#080b12]/5 to-[#080b12]/10" />
+                    <ArrowUpRight size={17} className="absolute right-3 top-3 text-white/70 drop-shadow transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
                   </div>
-                  <div className={`text-3xl font-bold tracking-tight ${tint}`}>{value}</div>
-                  <div className="mt-1 text-xs font-medium uppercase tracking-[0.13em] text-slate-400">{label}</div>
+                  <div className="px-2 pb-2">
+                    <div className={`text-3xl font-bold tracking-tight ${tint}`}>{value}</div>
+                    <div className="mt-1 text-xs font-medium uppercase tracking-[0.13em] text-slate-400">{label}</div>
+                  </div>
                   <div className="absolute bottom-0 left-0 h-px w-0 bg-gradient-to-r from-cyan-300/70 to-violet-400/70 transition-all duration-500 group-hover:w-full" />
                 </div>
               </Reveal>
