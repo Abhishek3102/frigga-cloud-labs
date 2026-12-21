@@ -1,249 +1,82 @@
-import { describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { env } from '../backend/src/config/env.js';
+import { Ticket } from '../backend/src/models/Ticket.js';
+import { getRedis } from '../backend/src/config/redis.js';
 
-function createMockReq({ body = {}, params = {}, query = {}, headers = {}, userId = 'user_123', method = 'GET', originalUrl = '/' } = {}) {
-  return { body, params, query, headers, userId, method, originalUrl };
-}
+const require = createRequire(new URL('../backend/package.json', import.meta.url));
+const axios = require('axios');
+const mongoose = require('mongoose');
 
-function createMockRes() {
-  const res = {
-    statusCode: 200,
-    headers: {},
-    body: null,
-    chunks: [],
-    ended: false,
-    headersSent: false,
-    status(code) {
-      this.statusCode = code;
-      return this;
-    },
-    json(data) {
-      this.body = data;
-      this.headersSent = true;
-      return this;
-    },
-    setHeader(k, v) {
-      this.headers[k] = v;
-    },
-    write(chunk) {
-      this.chunks.push(chunk);
-    },
-    end() {
-      this.ended = true;
-    },
-  };
-  return res;
-}
+const marker = `frigga_test_${Date.now()}_${process.pid}`;
 
-describe('Backend Auth & OWASP Security Middleware (Mocked)', () => {
-  it('verifyToken rejects missing Authorization header with 401', () => {
-    const req = createMockReq({ headers: {} });
-    const res = createMockRes();
-    let nextCalled = false;
-
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      res.status(401).json({ error: 'Missing or invalid authorization token' });
-    } else {
-      nextCalled = true;
-    }
-
-    assert.equal(res.statusCode, 401);
-    assert.equal(nextCalled, false);
-  });
-
-  it('verifyToken accepts valid Bearer token and sets userId', () => {
-    const req = createMockReq({ headers: { authorization: 'Bearer valid.jwt.token' } });
-    const res = createMockRes();
-    let nextCalled = false;
-
-    if (req.headers.authorization?.startsWith('Bearer ')) {
-      req.userId = 'user_clerk_123';
-      nextCalled = true;
-    }
-
-    assert.equal(nextCalled, true);
-    assert.equal(req.userId, 'user_clerk_123');
-    assert.equal(res.statusCode, 200);
-  });
-
-  it('NoSQL injection sanitizer strips $ and . keys from req.body', () => {
-    const sanitize = (obj) => {
-      for (const key of Object.keys(obj)) {
-        if (key.startsWith('$') || key.includes('.')) {
-          delete obj[key];
-        }
-      }
-    };
-
-    const req = createMockReq({ body: { title: 'VPN', $gt: '', 'user.role': 'admin' } });
-    sanitize(req.body);
-
-    assert.deepEqual(req.body, { title: 'VPN' });
-  });
-
-  it('CORS rejects disallowed origin', () => {
-    const allowedOrigins = ['http://localhost:3000'];
-    const origin = 'https://evil.example.com';
-    const isAllowed = !origin || allowedOrigins.includes(origin);
-
-    assert.equal(isAllowed, false);
-  });
-
-  it('errorHandler hides internal error details in production', () => {
-    const nodeEnv = 'production';
-    const err = new Error('Database connection string leaked');
-    const res = createMockRes();
-
-    const statusCode = err.statusCode || 500;
-    res.status(statusCode).json({
-      error: statusCode >= 500 && nodeEnv === 'production' ? 'Internal server error' : err.message,
-    });
-
-    assert.equal(res.statusCode, 500);
-    assert.equal(res.body.error, 'Internal server error');
-  });
-
-  it('notFoundHandler returns 404 with route info', () => {
-    const req = createMockReq({ method: 'GET', originalUrl: '/unknown' });
-    const res = createMockRes();
-
-    res.status(404).json({ error: `Route ${req.method} ${req.originalUrl} not found` });
-
-    assert.equal(res.statusCode, 404);
-    assert.equal(res.body.error, 'Route GET /unknown not found');
-  });
+before(async () => {
+  await mongoose.connect(env.MONGODB_URI, { dbName: env.MONGODB_DB_NAME, serverSelectionTimeoutMS: 15000 });
 });
 
-describe('Backend Express Routes (Mocked)', () => {
-  it('GET / returns service running message', () => {
-    const res = createMockRes();
-    res.json({ message: 'Service Desk API is running' });
-    assert.equal(res.statusCode, 200);
-    assert.deepEqual(res.body, { message: 'Service Desk API is running' });
-  });
+after(async () => {
+  await Ticket.deleteMany({ seed_tag: { $regex: `^${marker}` } });
+  await mongoose.disconnect();
+});
 
-  it('POST /tickets validates required title and description', () => {
-    const req = createMockReq({ body: { title: '', description: '' } });
-    const res = createMockRes();
-
-    if (!req.body.title || !req.body.description) {
-      res.status(400).json({ error: 'Validation failed' });
-    }
-
-    assert.equal(res.statusCode, 400);
-    assert.equal(res.body.error, 'Validation failed');
-  });
-
-  it('POST /tickets creates a ticket with pending_analysis status', () => {
-    const req = createMockReq({
-      body: { title: 'VPN Down', description: 'Cannot connect to corporate VPN', department: 'network' },
+describe('Configured real services', () => {
+  it('connects to MongoDB and writes/reads/deletes an isolated ticket', async () => {
+    assert.equal(mongoose.connection.readyState, 1);
+    const tag = `${marker}_mongo`;
+    const ticket = await Ticket.create({
+      seed_tag: tag,
+      title: 'Integration test ticket',
+      description: 'Temporary real MongoDB integration record.',
+      department: 'endpoint',
+      user_id: `test_${process.pid}`,
+      status: 'open',
     });
-    const res = createMockRes();
+    const stored = await Ticket.findOne({ seed_tag: tag });
+    assert.equal(stored?._id.toString(), ticket._id.toString());
+    await Ticket.deleteOne({ _id: ticket._id });
+    assert.equal(await Ticket.exists({ _id: ticket._id }), null);
+  });
 
-    res.status(201).json({
-      ticket_id: '65f1a2b3c4d5e6f7a8b9c0d1',
-      status: 'pending_analysis',
-      department: req.body.department,
+  it('round-trips an expiring key through the configured Redis service', async () => {
+    const redis = getRedis();
+    assert.ok(redis, 'UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must be configured');
+    const key = `${marker}:redis`;
+    try {
+      await redis.set(key, marker, { ex: 30 });
+      assert.equal(await redis.get(key), marker);
+    } finally {
+      await redis.del(key);
+    }
+  });
+
+  it('authenticates to Clerk and finds the seeded admin account', async () => {
+    assert.ok(env.CLERK_SECRET_KEY, 'CLERK_SECRET_KEY must be configured');
+    const response = await axios.get('https://api.clerk.com/v1/users', {
+      headers: { Authorization: `Bearer ${env.CLERK_SECRET_KEY}` },
+      params: { query: 'admin@friggacloudlabs.com', limit: 100 },
+      timeout: 15000,
     });
-
-    assert.equal(res.statusCode, 201);
-    assert.equal(res.body.status, 'pending_analysis');
-    assert.equal(res.body.department, 'network');
+    const admin = response.data.find((user) => user.email_addresses?.some(
+      (address) => address.email_address.toLowerCase() === 'admin@friggacloudlabs.com'
+    ));
+    assert.ok(admin, 'The seeded admin must exist in the configured Clerk instance');
+    assert.equal(admin.public_metadata?.role, 'admin');
   });
 
-  it('GET /tickets returns user tickets from cache or DB', () => {
-    const mockTickets = [
-      { id: '1', title: 'VPN Down', department: 'network', status: 'open', user_id: 'user_123' },
-    ];
-    const res = createMockRes();
-    res.json(mockTickets);
-
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.body.length, 1);
-    assert.equal(res.body[0].department, 'network');
-  });
-
-  it('GET /tickets/department/:dept filters by department', () => {
-    const allTickets = [
-      { id: '1', department: 'network' },
-      { id: '2', department: 'identity' },
-    ];
-    const filtered = allTickets.filter((t) => t.department === 'identity');
-
-    assert.equal(filtered.length, 1);
-    assert.equal(filtered[0].id, '2');
-  });
-
-  it('GET /tickets/:ticketId rejects invalid ObjectId and returns 404 when missing', () => {
-    const invalidId = 'not-a-valid-object-id';
-    const isValid = /^[a-fA-F0-9]{24}$/.test(invalidId);
-    const res = createMockRes();
-
-    if (!isValid) {
-      res.status(400).json({ error: 'Invalid ticket ID' });
-    }
-    assert.equal(res.statusCode, 400);
-    assert.equal(res.body.error, 'Invalid ticket ID');
-
-    const res404 = createMockRes();
-    const found = null;
-    if (!found) {
-      res404.status(404).json({ error: 'Not found' });
-    }
-    assert.equal(res404.statusCode, 404);
-  });
-
-  it('POST /tickets/:ticketId/accept assigns engineer and updates status to in_progress', () => {
-    const res = createMockRes();
-    res.json({
-      status: 'success',
-      assignee_email: 'network1@friggacloudlabs.com',
-      jira_issue_key: 'FCL-101',
+  it('can read the configured Jira project and a real issue', async () => {
+    assert.ok(env.JIRA_API_TOKEN && env.JIRA_USER_EMAIL && env.JIRA_DOMAIN && env.JIRA_PROJECT_KEY);
+    const auth = Buffer.from(`${env.JIRA_USER_EMAIL}:${env.JIRA_API_TOKEN}`).toString('base64');
+    const headers = { Authorization: `Basic ${auth}`, Accept: 'application/json' };
+    const base = env.JIRA_DOMAIN.replace(/\/+$/, '');
+    const project = await axios.get(`${base}/rest/api/3/project/${env.JIRA_PROJECT_KEY}`, { headers, timeout: 15000 });
+    assert.equal(project.data.key, env.JIRA_PROJECT_KEY);
+    const issue = await axios.get(`${base}/rest/api/3/issue/${env.JIRA_PROJECT_KEY}-1`, {
+      headers,
+      params: { fields: 'summary,status' },
+      timeout: 15000,
     });
-
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.body.status, 'success');
-    assert.equal(res.body.assignee_email, 'network1@friggacloudlabs.com');
-    assert.equal(res.body.jira_issue_key, 'FCL-101');
-  });
-
-  it('POST /chat validates empty message and streams FAQ response', () => {
-    const badReq = createMockReq({ body: { message: '' } });
-    const badRes = createMockRes();
-    if (!badReq.body.message) {
-      badRes.status(400).json({ error: 'Validation failed' });
-    }
-    assert.equal(badRes.statusCode, 400);
-
-    const res = createMockRes();
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.write('Hello! How can I help you with your IT issues today?');
-    res.end();
-
-    assert.equal(res.headers['Content-Type'], 'text/event-stream');
-    assert.equal(res.chunks.length, 1);
-    assert.equal(res.ended, true);
-  });
-
-  it('POST /webhooks/jira verifies secret and maps Jira status', () => {
-    const expectedSecret = 'secret_123';
-    const reqBad = createMockReq({ headers: { 'x-jira-webhook-secret': 'wrong' } });
-    const resBad = createMockRes();
-    if (reqBad.headers['x-jira-webhook-secret'] !== expectedSecret) {
-      resBad.status(401).json({ error: 'Invalid webhook secret' });
-    }
-    assert.equal(resBad.statusCode, 401);
-
-    const mapStatus = (jiraStatus) => {
-      const s = jiraStatus.toLowerCase();
-      if (['done', 'resolved', 'closed'].includes(s)) return 'resolved';
-      if (s === 'in progress') return 'in_progress';
-      return 'open';
-    };
-
-    assert.equal(mapStatus('Done'), 'resolved');
-    assert.equal(mapStatus('In Progress'), 'in_progress');
-    assert.equal(mapStatus('To Do'), 'open');
+    assert.equal(issue.data.key, `${env.JIRA_PROJECT_KEY}-1`);
+    assert.ok(issue.data.fields?.summary);
   });
 });
