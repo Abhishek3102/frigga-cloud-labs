@@ -150,9 +150,9 @@ export default async function Home() {
                     <div className="absolute inset-0 bg-gradient-to-t from-[#080b12]/75 via-[#080b12]/5 to-[#080b12]/10" />
                     <ArrowUpRight size={17} className="absolute right-3 top-3 text-white/70 drop-shadow transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
                   </div>
-                  <div className="px-2 pb-2">
-                    <div className={`text-3xl font-bold tracking-tight ${tint}`}>{value}</div>
-                    <div className="mt-1 text-xs font-medium uppercase tracking-[0.13em] text-slate-400">{label}</div>
+                  <div className="flex min-h-14 items-center gap-3 px-2 pb-1">
+                    <div className={`shrink-0 text-3xl font-bold tracking-tight ${tint}`}>{value}</div>
+                    <div className="text-sm font-semibold uppercase leading-snug tracking-[0.11em] text-slate-300 sm:text-base">{label}</div>
                   </div>
                   <div className="absolute bottom-0 left-0 h-px w-0 bg-gradient-to-r from-cyan-300/70 to-violet-400/70 transition-all duration-500 group-hover:w-full" />
                 </div>
