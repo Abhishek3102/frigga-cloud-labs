@@ -121,6 +121,24 @@ body {
   box-shadow: 0 30px 90px rgba(23, 40, 90, 0.22);
 }
 
+.guide-launcher {
+  animation: guide-glow 3s ease-in-out infinite;
+}
+
+.guide-launcher-ping {
+  animation: guide-ping 2.4s ease-out infinite;
+}
+
+@keyframes guide-glow {
+  0%, 100% { box-shadow: 0 0 20px rgba(45, 212, 191, 0.18), 0 8px 25px rgba(0, 0, 0, 0.32); }
+  50% { box-shadow: 0 0 34px rgba(45, 212, 191, 0.38), 0 8px 30px rgba(0, 0, 0, 0.38); }
+}
+
+@keyframes guide-ping {
+  0% { transform: scale(0.82); opacity: 0.85; }
+  75%, 100% { transform: scale(1.55); opacity: 0; }
+}
+
 @keyframes orb-drift {
   from { transform: translate3d(-6%, -3%, 0) scale(0.94); }
   to { transform: translate3d(7%, 5%, 0) scale(1.08); }
@@ -147,5 +165,10 @@ body {
   .scroll-reveal[data-reveal-ready="true"]:not([data-revealed="true"]) {
     opacity: 1;
     transform: none;
+  }
+
+  .guide-launcher,
+  .guide-launcher-ping {
+    animation: none !important;
   }
 }
