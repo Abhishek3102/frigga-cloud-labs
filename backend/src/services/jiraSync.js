@@ -38,13 +38,24 @@ export async function syncTicketStatusToJira(issueKey, status) {
   return { synced: true };
 }
 
-export async function addJiraComment(issueKey, text) {
+export async function addJiraComment(issueKey, text, operationId) {
   if (!issueKey) return { synced: false, skipped: true };
   const config = jiraConfig();
   if (!config) throw new Error('Jira credentials are not configured');
+  const marker = operationId ? ` [Frigga sync ${operationId}]` : '';
+  const finalText = `${text}${marker}`;
+  if (operationId) {
+    const { data } = await axios.get(`${config.baseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`, {
+      headers: config.headers,
+      params: { maxResults: 100 },
+      timeout: 10000,
+    });
+    const alreadyExists = (data?.comments || []).some((comment) => JSON.stringify(comment.body || {}).includes(marker));
+    if (alreadyExists) return { synced: true, unchanged: true };
+  }
   await axios.post(
     `${config.baseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`,
-    { body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] } },
+    { body: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: finalText }] }] } },
     { headers: config.headers, timeout: 10000 },
   );
   return { synced: true };

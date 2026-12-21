@@ -33,6 +33,7 @@ export default function Navbar() {
                 <Link href={role === 'admin' ? '/admin#current-issues' : '/dashboard#current-issues'} className="rounded-lg px-2 py-2 text-xs font-medium text-gray-400 transition hover:bg-white/[0.05] hover:text-white sm:px-3 sm:text-sm">
                   <span className="sm:hidden">Issues</span><span className="hidden sm:inline">Current issues</span>
                 </Link>
+                {(role === 'admin' || role === 'worker') && <Link href="/incidents" className={`rounded-lg px-2 py-2 text-xs font-medium transition sm:px-3 sm:text-sm ${pathname.startsWith('/incidents') ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:bg-white/[0.05] hover:text-white'}`}>Incidents</Link>}
                 {role === 'admin' && <>
                   <Link href="/department" className={`rounded-lg px-2 py-2 text-xs font-medium transition sm:px-3 sm:text-sm ${pathname.startsWith('/department') ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:bg-white/[0.05] hover:text-white'}`}>
                     Department

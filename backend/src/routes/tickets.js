@@ -10,6 +10,8 @@ import { env } from '../config/env.js';
 import { updateTicketSearchText } from '../services/aiService.js';
 import { createAndAnalyzeTicket } from '../services/ticketWorkflow.js';
 import { addJiraComment, syncTicketStatusToJira } from '../services/jiraSync.js';
+import { enqueueJiraSyncTask } from '../services/jobQueue.js';
+import { publishTicketEvent } from '../services/realtime.js';
 import { redactSecrets } from '../utils/redact.js';
 import { normalizeDepartment } from '../utils/sla.js';
 import { UserProfile } from '../models/UserProfile.js';
@@ -58,6 +60,7 @@ router.post('/', verifyToken, aiRateLimiter, async (req, res, next) => {
       source: 'ticket form',
     });
     const ticketId = ticket._id.toString();
+    publishTicketEvent(ticket, 'created');
 
     const redis = getRedis();
     if (redis) {
@@ -265,9 +268,19 @@ router.patch('/:ticketId/status', verifyToken, requireRole('worker'), async (req
     if (!updated) return res.status(409).json({ error: 'Ticket changed while you were updating it. Refresh and try again.' });
     if (updated.jira_issue_key) {
       try {
-        await syncTicketStatusToJira(updated.jira_issue_key, nextStatus);
-        await Ticket.updateOne({ _id: updated._id }, { $set: { jira_sync: 'synced' } });
-        updated.jira_sync = 'synced';
+        const queued = await enqueueJiraSyncTask({
+          ticketId: updated._id,
+          issueKey: updated.jira_issue_key,
+          kind: 'status',
+          desiredStatus: nextStatus,
+          dedupeKey: `status:${updated._id}:${now}:${nextStatus}`,
+        });
+        if (queued) updated.jira_sync = 'pending';
+        else {
+          await syncTicketStatusToJira(updated.jira_issue_key, nextStatus);
+          updated.jira_sync = 'synced';
+        }
+        await Ticket.updateOne({ _id: updated._id }, { $set: { jira_sync: updated.jira_sync } });
       } catch (jiraError) {
         console.warn(`Jira status sync failed for ${updated.jira_issue_key}:`, jiraError.message);
         await Ticket.updateOne({ _id: updated._id }, { $set: { jira_sync: 'failed' } });
@@ -276,6 +289,7 @@ router.patch('/:ticketId/status', verifyToken, requireRole('worker'), async (req
     }
     const redis = getRedis();
     if (redis) await redis.del(`tickets:${updated.user_id}`).catch(() => {});
+    publishTicketEvent(updated, 'status_changed');
     return res.json(updated.toJSON());
   } catch (error) {
     next(error);
@@ -388,8 +402,18 @@ router.post('/:ticketId/accept', verifyToken, requireRole('worker'), async (req,
 
     if (jiraKey) {
       try {
-        await syncTicketStatusToJira(jiraKey, 'in_progress');
-        jiraSync = 'synced';
+        const queued = await enqueueJiraSyncTask({
+          ticketId: claimed._id,
+          issueKey: jiraKey,
+          kind: 'status',
+          desiredStatus: 'in_progress',
+          dedupeKey: `claim:${claimed._id}:${claimed.first_responded_at}`,
+        });
+        if (queued) jiraSync = 'pending';
+        else {
+          await syncTicketStatusToJira(jiraKey, 'in_progress');
+          jiraSync = 'synced';
+        }
       } catch (err) {
         console.warn(`Jira claim status sync failed for ${jiraKey}:`, err.message);
         jiraSync = 'failed';
@@ -441,15 +465,27 @@ router.post('/:ticketId/comments', verifyToken, async (req, res, next) => {
     if (!updated) return res.status(404).json({ error: 'Not found' });
     if (updated.jira_issue_key) {
       try {
-        await addJiraComment(updated.jira_issue_key, body);
-        await Ticket.updateOne({ _id: updated._id }, { $set: { jira_sync: 'synced' } });
-        updated.jira_sync = 'synced';
+        const commentId = updated.comments[updated.comments.length - 1]?._id?.toString() || new Date().toISOString();
+        const queued = await enqueueJiraSyncTask({
+          ticketId: updated._id,
+          issueKey: updated.jira_issue_key,
+          kind: 'comment',
+          commentBody: body,
+          dedupeKey: `comment:${updated._id}:${commentId}`,
+        });
+        if (queued) updated.jira_sync = 'pending';
+        else {
+          await addJiraComment(updated.jira_issue_key, body);
+          updated.jira_sync = 'synced';
+        }
+        await Ticket.updateOne({ _id: updated._id }, { $set: { jira_sync: updated.jira_sync } });
       } catch (jiraError) {
         console.warn(`Jira comment sync failed for ${updated.jira_issue_key}:`, jiraError.message);
         await Ticket.updateOne({ _id: updated._id }, { $set: { jira_sync: 'failed' } });
         updated.jira_sync = 'failed';
       }
     }
+    publishTicketEvent(updated, 'comment_added');
     return res.status(201).json(updated.toJSON());
   } catch (error) {
     next(error);
@@ -483,6 +519,7 @@ router.post('/:ticketId/resolve', verifyToken, requireRole('worker'), async (req
       { new: true }
     );
     if (!updated) return res.status(404).json({ error: 'Not found' });
+    publishTicketEvent(updated, 'resolved');
 
     // Cascade resolve to duplicate child tickets
     await Ticket.updateMany(
@@ -522,6 +559,7 @@ router.post('/:ticketId/reopen', verifyToken, async (req, res, next) => {
       { new: true }
     );
     if (!updated) return res.status(404).json({ error: 'Not found' });
+    publishTicketEvent(updated, 'reopened');
     return res.json(updated.toJSON());
   } catch (error) {
     next(error);

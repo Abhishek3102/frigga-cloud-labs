@@ -11,6 +11,7 @@ import chatRouter from './routes/chat.js';
 import webhooksRouter from './routes/webhooks.js';
 import adminRouter from './routes/admin.js';
 import profileRouter from './routes/profile.js';
+import incidentsRouter from './routes/incidents.js';
 import { requireProfile, verifyToken } from './middleware/auth.js';
 
 const app = express();
@@ -57,6 +58,7 @@ app.get('/health', async (_req, res) => {
     services: {
       mongodb: mongoOk ? 'connected' : 'disconnected',
       redis: redis ? (redisOk ? 'connected' : 'error') : 'not_configured',
+      durable_queue: env.REDIS_URL ? 'configured' : 'not_configured',
       mongodb_vector_index: env.MONGODB_VECTOR_INDEX,
       gemini: geminiOk ? 'configured' : 'missing',
     },
@@ -69,6 +71,7 @@ app.use('/tickets', verifyToken, requireProfile, ticketsRouter);
 app.use('/chat', verifyToken, requireProfile, chatRouter);
 app.use('/webhooks', webhooksRouter);
 app.use('/admin', verifyToken, requireProfile, adminRouter);
+app.use('/incidents', verifyToken, requireProfile, incidentsRouter);
 
 // 404 and centralized error handling
 app.use(notFoundHandler);

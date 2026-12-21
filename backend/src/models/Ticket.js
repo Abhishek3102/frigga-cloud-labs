@@ -56,6 +56,7 @@ const ticketSchema = new mongoose.Schema(
     jira_sync: { type: String, enum: ['none', 'pending', 'synced', 'failed'], default: 'none' },
     analysis_retries: { type: Number, default: 0 },
     parent_ticket_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Ticket', default: null },
+    incident_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Incident', index: true },
     affected_users_count: { type: Number, default: 1 },
     resolution_note: { type: String, default: '' },
     analysis: {

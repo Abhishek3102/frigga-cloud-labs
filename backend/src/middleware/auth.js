@@ -60,6 +60,18 @@ function getKey(header, callback) {
   });
 }
 
+export async function verifyClerkToken(token) {
+  if (!client) throw new Error('Clerk JWKS client not configured');
+  const decoded = await new Promise((resolve, reject) => {
+    jwt.verify(token, getKey, { algorithms: ['RS256'] }, (err, payload) => {
+      if (err) return reject(err);
+      resolve(payload);
+    });
+  });
+  if (!decoded?.sub) throw new Error('Invalid token claims');
+  return decoded.sub;
+}
+
 export async function verifyToken(req, res, next) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -72,22 +84,10 @@ export async function verifyToken(req, res, next) {
   }
 
   try {
-    if (client) {
-      const decoded = await new Promise((resolve, reject) => {
-        jwt.verify(token, getKey, { algorithms: ['RS256'] }, (err, payload) => {
-          if (err) return reject(err);
-          resolve(payload);
-        });
-      });
-      if (!decoded?.sub) {
-        return res.status(401).json({ error: 'Invalid token claims' });
-      }
-      req.userId = decoded.sub;
-      return next();
-    }
-
-    return res.status(503).json({ error: 'Authentication verification is not configured' });
+    req.userId = await verifyClerkToken(token);
+    return next();
   } catch {
+    if (!client) return res.status(503).json({ error: 'Authentication verification is not configured' });
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
 }

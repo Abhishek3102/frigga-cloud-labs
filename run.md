@@ -113,6 +113,44 @@ The analytics API aggregates ticket counts by department/severity, SLA breach co
 
 For Jira webhook events to match a ticket, that ticket needs a `jira_issue_key`. Configure Jira to send issue status events to the deployed backend's `/webhooks/jira` URL and configure the same shared secret in Jira and `JIRA_WEBHOOK_SECRET` in the backend environment.
 
+## Operations reliability and incident response
+
+### Live updates
+
+Socket.IO source defines authenticated rooms for ticket and incident update notifications. The browser bridge is not currently mounted because package installation is blocked (see below), so the page uses manual refresh today. Once enabled, the connection presents its Clerk token during the handshake; the server verifies it and joins only the user's private room, their worker department room, or the admin room. Events contain IDs, status, department, and action metadata, not ticket descriptions or personal data.
+
+The Socket.IO backend and browser bridge source is present but inactive in this checkout because the configured npm registry returned HTTP 403 for `socket.io` and `socket.io-client`. Install those two packages, mount the bridge in the root layout, and commit the generated lockfile before expecting live events. Set client `NEXT_PUBLIC_REALTIME_URL` to the public backend origin when it differs from `NEXT_PUBLIC_API_URL`. Render supports WebSockets; allow the client origin in `ALLOWED_ORIGINS`. For multiple backend instances, configure a Socket.IO Redis adapter and sticky sessions; this repository currently uses process-local rooms, so broadcasts across instances are not guaranteed.
+
+### Durable jobs and Jira reconciliation
+
+The BullMQ integration defines separate `frigga-ticket-analysis` and `frigga-jira-sync` queues. Ticket analysis retries transient failures with exponential backoff. Jira changes/comments are written as MongoDB outbox tasks before they are queued; workers retry them and periodically reconcile MongoDB tasks left failed. Comment retries add a stable operation marker and check Jira comments first to avoid duplicate comments. MongoDB remains the app's status source of truth; Jira sync is best effort and its task state records errors.
+
+BullMQ requires a Redis TCP/TLS connection string, not `UPSTASH_REDIS_REST_URL` or `UPSTASH_REDIS_REST_TOKEN`. Configure `REDIS_URL` from a Redis provider's wire-protocol host/port/password/TLS details. Upstash REST credentials alone do not enable BullMQ. This repository's registry currently blocks BullMQ and ioredis with HTTP 403, so the code is optional-load guarded and falls back to the existing in-process ticket analysis and inline Jira sync until those dependencies can be installed and locked. When enabled on Render, use the same `REDIS_URL` on the web service and a separate worker service running `npm run worker`; set `QUEUE_WORKER_ENABLED=false` on the web service to prevent duplicate workers. Configure Redis persistence/eviction so queue keys are not discarded. The health endpoint reports `durable_queue` as configured only when Redis URL is supplied; confirm worker logs and a successful job before relying on durability.
+
+### Incident correlation and monitoring intake
+
+`POST /webhooks/alerts`, `/webhooks/datadog`, and `/webhooks/grafana` normalize incoming alert payloads. The app fingerprints source, service, and alert title, groups repeated active alerts into one incident, appends a timeline event, and creates one linked support ticket for a new incident. Recovery events resolve the matching active incident. The dashboard at `/incidents` is available to admins and workers; workers see only incidents assigned to their department. It supports status updates and incident evidence review.
+
+Set a long random `ALERTS_WEBHOOK_SECRET` and configure the monitoring sender to pass it as `X-Alerts-Webhook-Secret` or `Authorization: Bearer <secret>`. The current adapters accept Datadog webhook payloads and Grafana Alertmanager webhook payloads. Configure a shared secret on each sender, point it to the appropriate backend URL, and send a test alert and recovery to check both grouping and recovery. Avoid forwarding secret-bearing labels or descriptions; incoming text is redacted before storage.
+
+CloudWatch alarm JSON can be normalized at `/webhooks/cloudwatch`, but direct SNS HTTP/S delivery includes signed subscription confirmation and notification envelopes. This endpoint is not an SNS signature verifier. Use an authenticated relay/API Gateway/Lambda that verifies SNS signatures and forwards the parsed alarm with the configured shared secret, or implement and review SNS signature verification before connecting SNS directly. Do not expose the endpoint without the shared secret. No Datadog, Grafana, or AWS credentials are needed by Frigga for webhook intake; the monitoring platform needs only its outbound destination and shared secret. These are event-intake integrations, not metric/log query integrations.
+
+Incidents are stored in MongoDB (`incidents`) and linked to tickets in the existing ticket collection. Repeat events use stable event IDs where available; alerts with no stable ID can still cause duplicate timeline rows, so configure provider event IDs/fingerprints. Incident creation performs department classification and ticket analysis. If those services fail, the request can fail; queue-backed recovery depends on the BullMQ setup above.
+
+### AI investigation and approved runbooks
+
+An authorized admin or worker can ask the investigation endpoint to retrieve related ticket evidence using Atlas Vector Search and request Gemini to summarize likely causes, confidence, evidence gaps, and next checks. Reports are stored on the incident with the evidence count and are guidance, not proof of root cause. Platform guide knowledge records may be considered only when retrieved by the current Atlas search. Do not feed credentials or sensitive production logs into incident descriptions.
+
+Runbooks currently contain department-specific manual triage checklists and a safe AI evidence review. Workers/admins request a runbook; an admin approves or rejects the request. The AI evidence review runs automatically after approval. Manual triage only records the engineer's submitted notes after approval. It does not execute shell commands, change cloud resources, restart services, or mutate Jira. Real automation needs an explicit allowlist, scoped service identity, approvals, audit trail, dry-run/rollback behavior, and platform-specific permissions; none are configured here.
+
+## Observability integrations
+
+The current backend has request logging, `/health` dependency state, and optional Slack SLA alerts. Datadog/Grafana/CloudWatch can currently send alert events as described above. There is no Datadog API client, Grafana datasource, CloudWatch Logs/Metrics reader, OpenTelemetry exporter, or dashboard provisioning in this repository. Those require additional endpoint/agent configuration and usually service credentials or an installed collector. An outbound webhook URL is needed only if you want alerts/notifications sent back to one of those systems. Do not describe the present webhook adapters as full metrics/log integrations.
+
+## Test and validation commands
+
+The repository's existing test command is `npm test` from `backend/`; frontend production typing/build is `npm run build` from `client/`. Existing suites include backend, integration, and frontend checks. The integration suite may need live MongoDB, Clerk, Jira, Redis, and Gemini credentials and can create/update test records, so review its configured fixture IDs before running against production. Operations-specific pure tests should cover payload normalization, alert fingerprints, runbook catalog rules, queue retry policy, and access boundaries. This feature set was implemented in source, but a clean dependency install/build could not be verified in this environment because the npm registry returned HTTP 403 for the new real-time/queue packages. Do not deploy those optional integrations until installation and CI pass.
+
 ## Important environment variables
 
 Use the variable names in the provider dashboard, with real values kept private:
@@ -142,6 +180,8 @@ The backend exits at startup in production when `JIRA_WEBHOOK_SECRET` is missing
 | `POST /chat`, `GET /chat/quota`, `POST /chat/feedback` | Assistant response/escalation, per-user quota and feedback |
 | `GET /admin/departments`, `/admin/departments/:dept/workers` | Admin overview and worker leaderboard data |
 | `POST /webhooks/jira`, `/webhooks/alerts` | Jira status events and monitoring alerts |
+
+Incident and response routes: `GET /incidents` lists incidents visible to the signed-in role; `POST /incidents` creates an admin incident; `GET /incidents/:id` loads authorized details; `PATCH /incidents/:id/status` changes incident status; `POST /incidents/:id/investigation` stores an AI evidence report; `GET /incidents/:id/runbooks` lists department runbooks and executions; `POST /incidents/:id/runbooks/:key/requests` requests approval; admin `GET /incidents/runbook-requests` lists pending approvals; admin `POST /incidents/runbook-requests/:id/approve|reject` decides; and an authorized worker/admin `POST /incidents/runbook-requests/:id/complete` records approved manual findings. Monitoring adapters are mounted at `/webhooks/datadog`, `/webhooks/grafana`, and `/webhooks/cloudwatch`.
 
 The Express app mounts these directly at the backend origin (for example, `/tickets`), not under an `/api` prefix.
 

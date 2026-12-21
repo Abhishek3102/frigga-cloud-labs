@@ -29,6 +29,9 @@ const envSchema = z.object({
   // Upstash Redis
   UPSTASH_REDIS_REST_URL: z.string().optional().default(''),
   UPSTASH_REDIS_REST_TOKEN: z.string().optional().default(''),
+  // BullMQ uses the Redis wire protocol; REST credentials above are not interchangeable.
+  REDIS_URL: z.string().optional().default(''),
+  QUEUE_WORKER_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
 
   // Jira
   JIRA_API_TOKEN: z.string().optional().default(''),

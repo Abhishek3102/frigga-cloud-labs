@@ -23,6 +23,17 @@ describe('Frontend routes and access rules', () => {
     assert.match(signUp, /<SignUp\b/);
   });
 
+  it('exposes an incident response page with investigation, status, and runbook controls', async () => {
+    const page = await readClientFile('src', 'app', 'incidents', 'page.tsx');
+    const guide = await readClientFile('src', 'components', 'PageGuide.tsx');
+    const nav = await readClientFile('src', 'components', 'Navbar.tsx');
+    assert.match(page, /AI investigation/);
+    assert.match(page, /Request runbook|Request manual triage/);
+    assert.match(page, /runbook-requests/);
+    assert.match(guide, /Incident response/);
+    assert.match(nav, /href="\/incidents"/);
+  });
+
   it('protects private routes through Clerk and keeps only intended routes public', async () => {
     const proxy = await readClientFile('src', 'proxy.ts');
     assert.match(proxy, /auth\.protect\(\)/);

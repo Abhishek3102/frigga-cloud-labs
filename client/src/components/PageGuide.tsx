@@ -68,6 +68,17 @@ function guideFor(path: string, role: string): GuideCopy {
     steps: ["Compare each department's worker count and ticket totals.", "Open a department to see its workers and ticket queues.", "Ticket previews are read-only for admins."],
     action: { label: "Browse departments", href: "/department" },
   };
+  if (path.startsWith("/incidents")) return role === "admin" ? {
+    title: "Incident response",
+    intro: "Incidents group correlated monitoring alerts and linked tickets. Refresh the page to load changes; live updates can be enabled after the Socket.IO dependencies are installed.",
+    steps: ["Review the alert timeline, affected service, severity, and linked support tickets.", "Run an AI investigation to summarize related ticket evidence and likely causes.", "Approve a runbook request. Safe evidence review runs automatically; manual checklists require findings before completion.", "Change incident status as investigation progresses and recovery is confirmed."],
+    action: { label: "Open admin overview", href: "/admin" },
+  } : {
+    title: "Department incidents",
+    intro: "This view shows incidents routed to your department and their linked support tickets.",
+    steps: ["Review correlated alerts and the linked ticket context.", "Run an evidence based AI investigation when you need a summary.", "Request an approved runbook and record manual findings after approval.", "Update incident status as your team investigates or confirms recovery."],
+    action: { label: "Open dashboard", href: "/dashboard" },
+  };
   if (path.startsWith("/admin/")) return {
     title: "Department ticket queue",
     intro: "Review the worker leaderboard and all tickets routed to this department.",

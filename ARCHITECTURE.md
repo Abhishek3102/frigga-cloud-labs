@@ -17,3 +17,22 @@ In `POST /chat`, user queries are embedded with `gemini-embedding-2` and searche
 
 ## 5. Why Background Analysis + Sweeper
 Ticket creation (`POST /tickets`) returns `201` immediately with `pending_analysis` so the UI stays responsive. `runTicketAnalysisPipeline` runs asynchronously, and `sweeper.js` retries stuck `pending_analysis` tickets (up to 3 retries before marking `analysis_failed`) and flags SLA breaches.
+# Operations reliability addendum
+
+The existing API remains the source of truth for tickets and worker authorization. This addendum describes the new operations layer and its rollout constraints.
+
+## Incidents and events
+
+`backend/src/services/incidentService.js` normalizes Datadog and Grafana alert payloads, calculates a stable fingerprint from source/service/title, groups firing events into MongoDB `incidents`, and links one ticket to a newly opened incident. Recovery events close the active incident. Incident API access is admin-wide and worker-department scoped. `ALERTS_WEBHOOK_SECRET` is required for alert endpoints. `/webhooks/cloudwatch` currently accepts normalized CloudWatch alarm JSON; direct SNS envelope/signature validation is not implemented.
+
+Socket.IO source authenticates the Clerk bearer token in the handshake and emits minimal ticket/incident update events to role, department, and private rooms. The browser bridge is currently not mounted because the registry blocked its package, so live fanout is inactive until installation. Multi-instance Socket.IO Redis adapter, sticky-session setup, and cross-instance room fanout are not wired yet.
+
+## Queue and integration delivery
+
+The optional BullMQ setup defines ticket-analysis and Jira-sync queues. `JiraSyncTask` is the MongoDB outbox record and BullMQ schedules retries; Jira comment operations use idempotency markers. A dedicated process can run `npm run worker`. Redis protocol credentials in `REDIS_URL` are required, separate from optional Upstash REST cache keys.
+
+The current npm registry rejected the packages `bullmq`, `ioredis`, `socket.io`, and `socket.io-client` with HTTP 403. They are therefore optional dynamic imports and are not in the committed package manifests/lockfiles. The backend falls back to the existing local analysis/inline Jira behavior; Socket.IO events are disabled when its package is absent. Resolve package registry access, install these dependencies, update both lockfiles, then run tests/build before deploying the queue or real-time features. Do not set `REDIS_URL` expecting durability until health and worker logs confirm BullMQ is active.
+
+## AI and runbooks
+
+Incident investigation uses Atlas Vector Search for related ticket evidence and Gemini for a structured hypothesis and next-check report. Runbook execution is deliberately limited: an admin approval gates AI evidence review and guided manual checklists; there is no direct infrastructure mutation. Monitoring alert intake is not equivalent to reading metrics or logs from a vendor API.

@@ -2,6 +2,7 @@ import axios from 'axios';
 import { Ticket } from '../models/Ticket.js';
 import { env } from '../config/env.js';
 import { runTicketAnalysisPipeline } from './aiService.js';
+import { isDurableQueueConfigured } from './jobQueue.js';
 
 export async function notifySlack(text) {
   if (!env.SLACK_WEBHOOK_URL) return;
@@ -16,7 +17,7 @@ export async function runSweeperCycle() {
   const twoMinsAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
 
   // 1. Retry stuck pending_analysis tickets (max 3 retries -> analysis_failed)
-  const stuckTickets = await Ticket.find({
+  const stuckTickets = isDurableQueueConfigured() ? [] : await Ticket.find({
     status: 'pending_analysis',
     created_at: { $lt: twoMinsAgo },
   }).limit(10);
